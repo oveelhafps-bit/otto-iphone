@@ -9631,7 +9631,7 @@ $p = Get-Process -Name 'Abre ai' -ErrorAction SilentlyContinue | Where-Object { 
         new RegExp(`^(?:quero |so quero |posso )?(?:ficar )?no maximo ${SPAN} (?:de |d[oa] |n[oa] )(?<app>.{2,30}?)(?: por dia)?$`)
       ];
       var NO_LIMIT = /^(?:tira|tire|remove|apaga|cancela|esquece|sem) (?:o |meu |o meu )?(?:limite|aviso) (?:de tempo )?(?:de |d[oa] )(?<app>.{2,30})$/;
-      var PLACES = /\b(?:trabalho|academia|casa|rua|escola|faculdade|aula|banho|cama|sentad[oa]|hospital|transito|onibus|viagem|reuniao|chamada|foco|mercado|almoco|sol|aqui|fila|pe|dinheiro|reais|mes|celular|telefone|sol|chuva|frente|lugar|reais|juros)\b/;
+      var PLACES = /\b(?:trabalho|academia|casa|rua|escola|faculdade|aula|banho|cama|sentad[oa]|hospital|transito|onibus|viagem|reuniao|chamada|foco|mercado|almoco|sol|aqui|fila|pe|dinheiro|reais|mes|celular|telefone|sol|chuva|frente|lugar|reais|juros|gastos?|cartao|cartoes|credito|compras?|banco|pix|dia|semana)\b/;
       var GAME = /^(?:jogo|jogos|jogando|game|games)$/;
       function understandSpent(flat) {
         if (/^(?:para|pare|nao precisa) (?:de )?(?:mais )?(?:contar|medir|marcar) (?:o )?(?:meu )?tempo (?:d|n)[oe]s? (?:programas|apps|tela)$/.test(flat)) return { type: "spent", do: "set", on: false };
@@ -9639,7 +9639,7 @@ $p = Get-Process -Name 'Abre ai' -ErrorAction SilentlyContinue | Where-Object { 
         if (/^(?:apaga|limpa|esquece|zera) (?:o )?(?:meu )?tempo (?:d|n)[oe]s? (?:programas|apps|tela)$/.test(flat)) return { type: "spent", do: "clear" };
         if (/^(?:quais|mostra|ver?)(?: sao)?(?: os)?(?: meus)? limites(?: de tempo| dos programas)?$/.test(flat)) return { type: "spent", do: "limits" };
         const off = NO_LIMIT.exec(flat)?.groups;
-        if (off) return { type: "spent", do: "no-limit", app: GAME.test(off.app) ? "game" : off.app };
+        if (off && !PLACES.test(off.app)) return { type: "spent", do: "no-limit", app: GAME.test(off.app) ? "game" : off.app };
         for (const shape of LIMITS) {
           const g = shape.exec(flat)?.groups;
           if (!g) continue;
@@ -9743,7 +9743,7 @@ $p = Get-Process -Name 'Abre ai' -ErrorAction SilentlyContinue | Where-Object { 
         if (trick) return { type: "growth", do: "trick", name: trick[1] };
         return understandAfar(flat, text);
       }
-      var understandAfar = (flat, text) => understandPower(flat) ?? understandBirthday(flat, text) ?? understandSpent(flat);
+      var understandAfar = (flat, text, far = false) => understandPower(flat) ?? (far && /^(?:me )?lembra /.test(flat) ? null : understandBirthday(flat, text)) ?? understandSpent(flat);
       module.exports = { understandMore, understandAfar };
     }
   });
@@ -12299,7 +12299,7 @@ ${said.otto}` : said.otto, at, by };
         const flat = options.tools && flatten(clean(text)).replace(/\s+/g, " ").trim().replace(/^(?:(?:ei|oi|o) )?otto |^por favor | por favor$/g, "");
         const lamp = !options.tools && understandLamp(spare(text));
         if (lamp) return lamp;
-        const afar = !options.tools && understandAfar(spare(text), text);
+        const afar = !options.tools && understandAfar(spare(text), text, true);
         if (afar) return afar;
         const own = flat && (understandNew(flat, text, options) ?? understandCare(flat) ?? understandGame(flat) ?? understandAgenda(flat) ?? understandCopies(flat) ?? understandBusy(flat) ?? (options.reading ? null : understandText(flat)));
         if (own) return own;
