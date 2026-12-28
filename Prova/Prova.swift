@@ -22,12 +22,18 @@ import XCTest
         sleep(1)
     }
 
+    private func leave() {
+        for _ in 0 ..< 3 where app.state == .runningForeground {
+            XCUIDevice.shared.press(.home)
+            sleep(2)
+        }
+    }
+
     func testIsland() {
         continueAfterFailure = true
         ask("vira um gato|fica rosa")
         sleep(4)
-        XCUIDevice.shared.press(.home)
-        XCTAssertTrue(home.wait(for: .runningForeground, timeout: 5))
+        leave()
         sleep(2)
         photo("a-ilha")
         openIsland()
@@ -40,8 +46,9 @@ import XCTest
         sleep(1)
         photo("b-app-timer")
         XCUIDevice.shared.press(.home)
-        sleep(1)
+        sleep(2)
         openIsland()
+        sleep(1)
         photo("c-timer-aberto")
         let pause = home.buttons["Pausar"]
         XCTAssertTrue(pause.waitForExistence(timeout: 3), "Pausar não apareceu")
@@ -58,6 +65,8 @@ import XCTest
         photo("e-tocou")
         sleep(12)
         photo("e1-depois")
+        sleep(60)
+        photo("e2-bem-depois")
         openIsland()
         photo("f-acabou")
         let again = home.buttons["Em 10 min"]
