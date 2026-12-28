@@ -32,6 +32,6 @@ jobs:
         if: ${{ !cancelled() && hashFiles('sai/Otto.ipa') != '' }}
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          gh release view ultima >/dev/null 2>&1 || gh release create ultima --title "Otto para iPhone" --notes "Sempre a última versão montada. O Otto.ipa vai sem assinatura."
+          gh release view teste >/dev/null 2>&1 || gh release create teste --prerelease --title "Em teste" --notes "Ainda sendo conferida. Para instalar, use a última."
           (cd sai && zip -qry fotos.zip . -x Otto.ipa)
-          gh release upload ultima sai/Otto.ipa sai/fotos.zip --clobber
+          gh release upload teste sai/Otto.ipa sai/fotos.zip --clobber

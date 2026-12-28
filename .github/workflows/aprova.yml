@@ -1,0 +1,14 @@
+# A versão em teste foi conferida: vira a que o dono baixa.
+name: Aprova
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  aprova:
+    runs-on: ubuntu-latest
+    env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+    steps:
+      - run: |
+          gh release download teste --pattern Otto.ipa
+          gh release view ultima >/dev/null 2>&1 || gh release create ultima --title "Otto para iPhone" --notes "Sempre a última versão conferida. O Otto.ipa vai sem assinatura."
+          gh release upload ultima Otto.ipa --clobber

@@ -69,6 +69,7 @@ struct Ajustes: View {
             Section {
                 Toggle("Ficar na ilha", isOn: $otto.stay)
                 Toggle("Responder em voz alta", isOn: $otto.aloud)
+                Toggle("Timer toca no silencioso", isOn: $otto.alarm)
             } footer: { Text("O iPhone tira o Otto da ilha depois de 8 horas. Ele volta quando você abre o app.") }
             Section {
                 ForEach(Chaves.companies) { KeyRow(company: $0, otto: otto) }

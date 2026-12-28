@@ -17,6 +17,8 @@ import SwiftUI
     var aloud = UserDefaults.standard.object(forKey: "falar") as? Bool ?? true { didSet { UserDefaults.standard.set(aloud, forKey: "falar") } }
     var stay = UserDefaults.standard.object(forKey: "ficar") as? Bool ?? true { didSet { UserDefaults.standard.set(stay, forKey: "ficar"); refresh() } }
 
+    var alarm = Alarme.loud { didSet { Alarme.loud = alarm; refresh() } }
+
     @ObservationIgnored private let brain = Cerebro()
     @ObservationIgnored private let ear = Escuta()
     @ObservationIgnored private let mouth = Fala()
@@ -102,7 +104,7 @@ import SwiftUI
         (reply, mood) = (got, .rest)
         pet(got.ok ? "feliz" : "triste")
         if spoken, aloud { mouth.say(got.say) }
-        if !things.timers.isEmpty { Task { _ = await warnings.mayWarn(); refresh() } }
+        if !things.timers.isEmpty { Task { await warnings.mayWarn(things.timers); refresh() } }
     }
 
     /// Pela Siri, sem abrir o app. A resposta fica na ilha.
@@ -116,6 +118,7 @@ import SwiftUI
 
     // ---------- toques ----------
     func act(_ name: String, _ id: String, _ label: String = "") async {
+        if name == "done" || name == "again" { Alarme.hush(id) }
         if name == "done" { await warnings.close(id) }
         await brain.act(name == "done" ? "cancel" : name, ["id": id, "label": label, "kind": id, "color": id])
         // Tocou em Pausar quando já tinha acabado: é o mesmo que Feito.

@@ -16,7 +16,9 @@ pede -folha settings; foto 4-ajustes
 pede -pede "vira uma capivara|fica azul|timer de 10 minutos para o macarrão"; foto 5-timer
 xcrun simctl launch "$ID" com.apple.Preferences; sleep 3; foto 6-ilha-timer
 pede -folha things; foto 7-coisas
-xcrun simctl terminate "$ID" br.otto.iphone; xcrun simctl uninstall "$ID" br.otto.iphone
+xcrun simctl terminate "$ID" br.otto.iphone
+xcrun simctl spawn "$ID" log show --last 6m --style compact --predicate 'eventMessage CONTAINS "br.otto.iphone.ilha" OR process == "OttoIlha"' 2>/dev/null | grep -iE "error|fail|crash|exit|denied|timed" | tail -40 > sai/ilha.txt
+xcrun simctl uninstall "$ID" br.otto.iphone
 xcodebuild test -project Otto.xcodeproj -scheme Otto -configuration Debug -destination "id=$ID" -derivedDataPath "$RUNNER_TEMP/s" -resultBundlePath "$RUNNER_TEMP/p.xcresult" ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- 2>&1 | grep -E "error:|Test Case|TEST|failed" | tee sai/prova.txt
 xcrun xcresulttool export attachments --path "$RUNNER_TEMP/p.xcresult" --output-path "$RUNNER_TEMP/fotos"
 python3 - "$RUNNER_TEMP/fotos" <<'P'

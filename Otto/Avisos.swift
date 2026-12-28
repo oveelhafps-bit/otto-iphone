@@ -16,7 +16,13 @@ import UserNotifications
         center.setNotificationCategories([UNNotificationCategory(identifier: "timer", actions: [UNNotificationAction(identifier: "again", title: "Em 10 min"), UNNotificationAction(identifier: "done", title: "Feito")], intentIdentifiers: [])])
     }
 
-    func mayWarn() async -> Bool { (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false }
+    /// O alarme basta para o que toca logo; o resto precisa das notificações. Cada pergunta só quando faz falta.
+    func mayWarn(_ timers: [Things.Clock]) async {
+        let alarm = timers.contains(where: Self.soon) ? await Alarme.mayRing() : false
+        if !alarm || !timers.allSatisfy(Self.soon) { _ = try? await center.requestAuthorization(options: [.alert, .sound]) }
+    }
+
+    private static func soon(_ timer: Things.Clock) -> Bool { timer.left != nil || (timer.end ?? .now).timeIntervalSinceNow < near }
 
     private func live(_ id: String) -> Activity<NaIlha>? {
         Activity<NaIlha>.activities.first { $0.attributes.id == id && ($0.activityState == .active || $0.activityState == .stale) }
@@ -74,7 +80,10 @@ import UserNotifications
 
     // ---------- o aviso com som ----------
     private func ring(_ timers: [Things.Clock]) async {
-        let wanted = timers.filter { ($0.end ?? .distantPast) > .now }
+        let ahead = timers.filter { ($0.end ?? .distantPast) > .now }
+        let alarms = Alarme.ready ? ahead.filter(Self.soon) : []
+        let refused = await Alarme.set(alarms).map(\.id)
+        let wanted = ahead.filter { one in refused.contains(one.id) || !alarms.contains { $0.id == one.id } }
         let have = await center.pendingNotificationRequests()
         let old = have.map(\.identifier).filter { id in !wanted.contains { "timer-\($0.id)" == id } }
         center.removePendingNotificationRequests(withIdentifiers: old)

@@ -42,8 +42,10 @@ import XCTest
 
         ask("timer de 1 minuto para o chá")
         let allow = home.buttons["Allow"]
-        if allow.waitForExistence(timeout: 6) { allow.tap() }
-        sleep(1)
+        XCTAssertTrue(allow.waitForExistence(timeout: 8), "Não pediu para usar o alarme")
+        photo("b0-permissao")
+        if allow.exists { allow.tap() }
+        sleep(2)
         photo("b-app-timer")
         XCUIDevice.shared.press(.home)
         sleep(2)
@@ -65,15 +67,16 @@ import XCTest
         photo("e-tocou")
         sleep(12)
         photo("e1-depois")
-        sleep(60)
-        photo("e2-bem-depois")
-        openIsland()
-        photo("f-acabou")
         let again = home.buttons["Em 10 min"]
-        XCTAssertTrue(again.waitForExistence(timeout: 3), "O fim do timer não mostrou os botões")
+        if !again.waitForExistence(timeout: 15) { openIsland() }
+        photo("f-acabou")
+        XCTAssertTrue(again.waitForExistence(timeout: 5), "O alarme não mostrou os botões")
         if again.exists { again.tap() }
-        sleep(2)
+        sleep(4)
         photo("g-de-novo")
+        openIsland()
+        sleep(1)
+        photo("g1-de-novo-aberta")
 
         app.terminate()
         app.launchArguments = []
