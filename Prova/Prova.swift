@@ -57,8 +57,10 @@ import XCTest
         app.launch()
         sleep(4)
         photo("n-compartilhar")
-        let mine = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'É golpe?'")).firstMatch
+        // O iPhone mostra ali o nome do app, e não o da extensão.
+        let mine = app.cells.matching(NSPredicate(format: "label == 'É golpe?' OR label == 'Otto'")).firstMatch
         XCTAssertTrue(mine.waitForExistence(timeout: 8), "O É golpe? não apareceu na folha")
+        print("FOLHA", app.cells.allElementsBoundByIndex.map(\.label))
         if mine.exists { mine.tap() }
         XCTAssertTrue(app.staticTexts["É golpe."].waitForExistence(timeout: 40), "A folha não deu o veredito")
         photo("o-folha-golpe")

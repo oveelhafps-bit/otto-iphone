@@ -32,7 +32,7 @@ final class Compartilha: UIViewController {
         }
         if parts.isEmpty { parts = items.compactMap { $0.attributedContentText?.string } }
         let text = parts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty ? .text(" ") : .text(text)
+        return text.isEmpty ? .text(" ") : .text(text.precomposedStringWithCanonicalMapping)
     }
 
     private func data(_ file: NSItemProvider) async -> Data? {

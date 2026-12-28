@@ -101,7 +101,7 @@ struct Conferir: View {
             if source == .nothing {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("O que eu confiro?").font(.system(size: 26, weight: .bold, design: .rounded))
-                    Text("Copie a mensagem ou o link, ou escolha um print. Em qualquer app, Compartilhar e É golpe? também funciona.").foregroundStyle(.secondary)
+                    Text("Copie a mensagem ou o link, ou escolha um print. Em qualquer app, Compartilhar com o Otto também funciona.").foregroundStyle(.secondary)
                     PasteButton(payloadType: String.self) { texts in if let text = texts.first { Task { @MainActor in source = .text(text) } } }.tint(.white).foregroundStyle(.black).buttonBorderShape(.capsule)
                 }
                 .padding(24)
@@ -175,7 +175,7 @@ struct Ajustes: View {
             Section("Chamar sem abrir o app") {
                 Text("Botão de Ação: Ajustes do iPhone, Botão de Ação, Atalho, Falar com o Otto.")
                 Text("Siri: diga “Pedir ao Otto”.")
-                Text("Mensagem estranha: em qualquer app, toque em Compartilhar e em É golpe?.")
+                Text("Mensagem estranha: em qualquer app, toque em Compartilhar e no Otto.")
             }
         }
         .fontDesign(.rounded)
