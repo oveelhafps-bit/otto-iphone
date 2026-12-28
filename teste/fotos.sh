@@ -13,12 +13,8 @@ ESPERA=15 pede; foto 1-comeco
 pede -pede "gastei 15 reais com um monster"; foto 2-gasto
 xcrun simctl launch "$ID" com.apple.Preferences; sleep 3; foto 3-ilha-gato
 pede -folha settings; foto 4-ajustes
-pede -pede "vira uma capivara|fica azul|timer de 10 minutos para o macarrão"; foto 5-timer
-xcrun simctl launch "$ID" com.apple.Preferences; sleep 3; foto 6-ilha-timer
-pede -folha things; foto 7-coisas
+# A pergunta do alarme fica na tela mesmo depois de fechar o app: quem responde é a prova, e por isso ela vem antes.
 xcrun simctl terminate "$ID" br.otto.iphone
-xcrun simctl spawn "$ID" log show --last 6m --style compact --predicate 'eventMessage CONTAINS "br.otto.iphone.ilha" OR process == "OttoIlha"' 2>/dev/null | grep -iE "error|fail|crash|exit|denied|timed" | tail -40 > sai/ilha.txt
-xcrun simctl uninstall "$ID" br.otto.iphone
 xcodebuild test -project Otto.xcodeproj -scheme Otto -configuration Debug -destination "id=$ID" -derivedDataPath "$RUNNER_TEMP/s" -resultBundlePath "$RUNNER_TEMP/p.xcresult" ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- 2>&1 | grep -E "error:|Test Case|TEST|failed" | tee sai/prova.txt
 xcrun xcresulttool export attachments --path "$RUNNER_TEMP/p.xcresult" --output-path "$RUNNER_TEMP/fotos"
 python3 - "$RUNNER_TEMP/fotos" <<'P'
@@ -28,5 +24,10 @@ for test in json.load(open(sys.argv[1] + '/manifest.json')):
         name = one['suggestedHumanReadableName']
         if '-' in name[1:3]: shutil.copy(sys.argv[1] + '/' + one['exportedFileName'], 'sai/' + name.split('_')[0] + '.png')
 P
+pede -pede "vira uma capivara|fica azul|timer de 10 minutos para o macarrão"; foto 5-timer
+xcrun simctl launch "$ID" com.apple.Preferences; sleep 3; foto 6-ilha-timer
+pede -folha things; foto 7-coisas
+xcrun simctl terminate "$ID" br.otto.iphone
+xcrun simctl spawn "$ID" log show --last 6m --style compact --predicate 'eventMessage CONTAINS "br.otto.iphone.ilha" OR process == "OttoIlha"' 2>/dev/null | grep -iE "error|fail|crash|exit|denied|timed" | tail -40 > sai/ilha.txt
 ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i otto && cp ~/Library/Logs/DiagnosticReports/*tto* sai/
 true

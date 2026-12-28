@@ -44,8 +44,10 @@ import XCTest
         let allow = home.buttons["Allow"]
         XCTAssertTrue(allow.waitForExistence(timeout: 8), "Não pediu para usar o alarme")
         photo("b0-permissao")
-        if allow.exists { allow.tap() }
-        sleep(2)
+        for _ in 0 ..< 3 where allow.exists {
+            allow.tap()
+            sleep(2)
+        }
         photo("b-app-timer")
         XCUIDevice.shared.press(.home)
         sleep(2)
