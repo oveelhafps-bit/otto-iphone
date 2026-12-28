@@ -37,6 +37,9 @@ xcrun simctl launch "$ID" com.apple.Preferences; sleep 3; foto 6-ilha-timer
 pede -folha things; foto 7-coisas
 pede -folha scam; foto 7b-golpe
 ESPERA=12 pede -pede "quais as notícias?"; foto 7c-noticias
+ESPERA=14 pede -nota "$PWD/teste/nota.png"; foto 7d-nota
+ESPERA=10 pede -pede "o João me deve 50 reais do almoço|devo 30 reais pra Ana do uber|quem me deve?"; foto 7e-devem
+pede -folha things; foto 7f-devem-lista
 node teste/pc.js > sai/codigo.txt 2>> sai/pc.txt & sleep 2
 pede -liga "$(cat sai/codigo.txt)"; foto 8-ligar
 ESPERA=12 pede -liga "$(cat sai/codigo.txt)" -aceita 1 -pede "abre o Spotify no computador"; foto 9-computador

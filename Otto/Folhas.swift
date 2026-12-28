@@ -22,7 +22,22 @@ struct Coisas: View {
                     }
                 }
                 .onDelete { remove("money-remove", $0.map { things.money.last[$0].id }) }
+                Button { otto.camera = true } label: { Label("Fotografar uma nota", systemImage: "camera.fill") }.foregroundStyle(.primary)
             } header: { Text(things.money.month.spent > 0 ? "Gastos, \(reais(things.money.month.spent)) no mês" : "Gastos") }
+            Section("Quem deve") {
+                if things.owed.isEmpty { empty("Diga “o João me deve 50 reais” ou “devo 30 pra Ana”.") }
+                ForEach(things.owed) { debt in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(debt.cents > 0 ? "\(debt.name) te deve" : "Você deve para \(debt.name)")
+                            if !debt.what.isEmpty { Text(Avisos.name(debt.what)).font(.footnote).foregroundStyle(.secondary) }
+                        }
+                        Spacer()
+                        Text(reais(abs(debt.cents))).monospacedDigit()
+                    }
+                }
+                .onDelete { remove("owed-remove", $0.map { things.owed[$0].id }) }
+            }
             notes("Compras", "compras", "Diga “põe leite na lista de compras”.")
             notes("Tarefas", "tarefas", "Diga “põe lavar o carro na lista de tarefas”.")
             notes("Notas", nil, "Diga “anota que a vaga é a 42”.")

@@ -39,6 +39,7 @@ targets:
         BGTaskSchedulerPermittedIdentifiers: [br.otto.iphone.ceu]
         NSAlarmKitUsageDescription: Para os seus timers tocarem na hora, mesmo no silencioso.
         NSMicrophoneUsageDescription: O Otto ouve o seu pedido quando você o chama, e fecha o microfone quando você termina.
+        NSCameraUsageDescription: Para ler o valor de uma nota ou de um comprovante. A foto não é guardada nem sai do iPhone.
         NSLocalNetworkUsageDescription: Para falar com o Otto do seu computador, no mesmo Wi-Fi.
         NSSpeechRecognitionUsageDescription: O iPhone transforma a sua fala em texto para o Otto entender o pedido.
         CFBundleURLTypes:

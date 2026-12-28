@@ -14,6 +14,7 @@ import SwiftUI
     private(set) var level = 0.0
     private(set) var computer: String? // o nome do computador ligado
     var scam: String? // o que conferir no É golpe?; vazio: ele pergunta o quê
+    var camera = false // a câmera aberta para uma nota
     var invite: Elo.Link? // o código que a câmera leu, esperando o sim da pessoa
     private(set) var slow = false // está pensando há mais tempo do que o normal
     let looks: Looks
@@ -130,9 +131,26 @@ import SwiftUI
     private func finish(_ got: Reply, spoken: Bool) {
         (reply, mood) = (got, .rest)
         pet(got.ok ? "feliz" : "triste")
+        if got.camera == true { camera = true }
         if let check = got.check { (scam, sayScam) = (check, spoken) }
         if spoken, aloud, got.check == nil { mouth.say(got.say) }
         if !things.timers.isEmpty { Task { await warnings.mayWarn(things.timers); refresh() } }
+    }
+
+    /// Uma nota fotografada: o iPhone lê a letra, e as regras acham o total. A foto não é guardada.
+    func receipt(_ photos: [Data]) {
+        guard !photos.isEmpty else { return }
+        stop()
+        working = Task {
+            (heard, reply, mood, slow) = ("Lendo a nota", nil, .thinking, false)
+            var text = ""
+            for photo in photos { text += await Recibo.read(photo) + "\n" }
+            if Task.isCancelled { return }
+            let got = await brain.receipt(text)
+            if Task.isCancelled { return }
+            heard = ""
+            finish(got, spoken: false)
+        }
     }
 
     /// O veredito do É golpe?: em voz alta, se foi assim que a pessoa perguntou.
@@ -280,6 +298,7 @@ import SwiftUI
                         try? await Task.sleep(for: .seconds(1))
                         scene.keyWindow?.rootViewController?.present(UIActivityViewController(activityItems: [text], applicationActivities: nil), animated: true)
                     }
+                    if let path = UserDefaults.standard.string(forKey: "nota"), let photo = try? Data(contentsOf: URL(filePath: path)) { otto.receipt([photo]) }
                     if let text = UserDefaults.standard.string(forKey: "pede") { for one in text.split(separator: "|") { otto.ask(String(one)); try? await Task.sleep(for: .seconds(1.5)) } }
                     #endif
                 }

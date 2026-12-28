@@ -66,6 +66,8 @@ import JavaScriptCore
         return (try? JSONDecoder().decode(Verdict.self, from: Data(json.utf8))) ?? Verdict(ok: false, message: "O teste não terminou.")
     }
 
+    func receipt(_ text: String) async -> Reply { await reply { self.otto?.invokeMethod("receipt", withArguments: [text, $0]) } }
+
     func sky(_ minutes: Int) async -> Sky? {
         let json = await call { self.otto?.invokeMethod("sky", withArguments: [minutes, $0]) }
         return try? JSONDecoder().decode(Sky.self, from: Data(json.utf8))
@@ -203,6 +205,7 @@ struct Reply: Decodable {
     var buttons: [NaIlha.Choice] = []
     var spent = false
     var check: String? // conferir isto no É golpe?
+    var camera: Bool? // abrir a câmera para uma nota
 
     init(ok: Bool, say: String) { (self.ok, self.say) = (ok, say) }
 }
@@ -233,7 +236,11 @@ struct Things: Decodable {
         var last: [Entry] = []
     }
 
+    /// Quem deve a ela (positivo) e a quem ela deve.
+    struct Debt: Decodable, Identifiable { var id: String; var name: String; var cents: Int; var what: String }
+
     var timers: [Clock] = []
+    var owed: [Debt] = []
     var notes: [Note] = []
     var memory: [Fact] = []
     var money = Money()

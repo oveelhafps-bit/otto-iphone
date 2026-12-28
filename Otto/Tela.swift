@@ -27,6 +27,8 @@ struct Tela: View {
         }
         .onChange(of: otto.scam) { if otto.scam != nil { sheet = .scam } }
         .onChange(of: sheet) { if sheet != .scam { otto.scam = nil } }
+        .onChange(of: otto.camera) { if otto.camera { sheet = nil } }
+        .modifier(FotoDaNota(otto: otto))
         .onChange(of: otto.invite) { if otto.invite != nil { sheet = nil } }
         .alert("Ligar ao \(otto.invite?.name ?? "computador")?", isPresented: Binding { otto.invite != nil } set: { if !$0 { otto.invite = nil } }, presenting: otto.invite) { link in
             Button("Ligar") { otto.join(link) }
@@ -93,7 +95,7 @@ struct Tela: View {
 private struct Ilha: View {
     let otto: Otto
     let chosen: (String) -> Void
-    private static let ideas = ["Timer de 10 minutos", "Gastei 20 reais no almoço", "Vai chover hoje?"]
+    private static let ideas = ["Timer de 10 minutos", "Gastei 20 reais no almoço", "Fotografa a nota", "Vai chover hoje?"]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
