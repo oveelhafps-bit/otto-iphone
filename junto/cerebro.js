@@ -9526,7 +9526,10 @@ $p = Get-Process -Name 'Abre ai' -ErrorAction SilentlyContinue | Where-Object { 
       var PC = "(?:(?:o |meu )?(?:pc|computador|notebook))";
       var BYE = "(?:(?:eu )?(?:ja )?(?:vou|to indo|estou indo|tou indo|hora de|partiu) (?:dormir|deitar|pra cama|para a cama|para cama)|fui dormir)";
       var NIGHT = "(?:boa noite|noite)";
+      var DOZE = `(?:suspend(?:e|er) ${PC}|(?:poe|bota|coloca|deixa) ${PC} (?:pra |para )?(?:dormir|dormindo|em suspensao|suspenso))`;
       var NIGHTS = [
+        [new RegExp(`^(?:${NIGHT}|(?:${NIGHT} )?${BYE}(?: ${NIGHT})?) (?:mas |e )?${DOZE}$`), { do: "go", sleep: true }],
+        [new RegExp(`^(?:no|quando eu (?:falar|disser|der|te der)) boa noite (?:voce )?(?:so )?${DOZE}$`), { do: "set", off: "sleep" }],
         [new RegExp(`^(?:${NIGHT} )?${BYE}(?: ${NIGHT})?(?: (?:mas |e )?(?:nao (?:desliga|desligue)|deixa) (?:${PC}|nada)(?: ligado)?)$`), { do: "go", keep: true }],
         [new RegExp(`^(?:${NIGHT} )?${BYE}(?: ${NIGHT})?(?: (?:e )?(?:pode desligar|desliga) (?:tudo|${PC}))?$`), { do: "go" }],
         [/^boa noite$/, { do: "go", bare: true }],
@@ -9574,6 +9577,174 @@ $p = Get-Process -Name 'Abre ai' -ErrorAction SilentlyContinue | Where-Object { 
         return understandMoment(bare, text);
       }
       module.exports = { understandHandy };
+    }
+  });
+
+  // ../src/main/morewords.js
+  var require_morewords = __commonJS({
+    "../src/main/morewords.js"(exports, module) {
+      "use strict";
+      var POLITE = "(?: (?:por favor|pra mim|para mim|ai|agora|otto))*";
+      var whole = (...shapes) => new RegExp(`^(?:${shapes.join("|")})${POLITE}$`);
+      var NUMBERS = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10, quinze: 15, vinte: 20, trinta: 30, quarenta: 40, cinquenta: 50, sessenta: 60 };
+      var COUNT = `(?:\\d{1,3}|${Object.keys(NUMBERS).join("|")})`;
+      var count = (word) => NUMBERS[word] ?? Number(word);
+      var PC = "(?:(?:o |meu |o meu )?(?:pc|computador|notebook))";
+      var bare = (word) => word.normalize("NFD").replace(new RegExp("\\p{M}", "gu"), "").toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "");
+      function spoken(text, piece) {
+        const [words, wanted] = [text.trim().split(/\s+/), piece.split(" ")];
+        const at = words.findIndex((_, i) => wanted.every((word, j) => bare(words[i + j] ?? "") === word));
+        return at < 0 ? piece : words.slice(at, at + wanted.length).join(" ").replace(/[^\p{L}\p{N}]+$/u, "");
+      }
+      var TRANSLATE = "(?:traduz|traduza|traduzir|le em portugues|leia em portugues)";
+      var INTO = "(?: (?:pra|para|em|pro)(?: o)? portugues)?";
+      var PIECE = "(?:tela|imagem|foto|figura|print|parte|pedaco|area|janela|menu|slide|placa)";
+      var SCREEN = whole(
+        `${TRANSLATE} (?:(?:o )?que (?:esta|ta|tem) escrito|(?:o )?texto|as letras)(?: (?:aqui|ali|nisso))?(?: (?:n?d?ess[ea]|n?d?est[ea]|d?n?[ao]|em) ${PIECE}(?: da tela)?)?${INTO}`,
+        `${TRANSLATE} (?:ess[ea]|est[ea]|a|uma) ${PIECE}(?: (?:da|aqui|ali)(?: tela)?)?${INTO}`,
+        `${TRANSLATE} (?:aqui|ali)${INTO}`,
+        `(?:o )?que (?:esta|ta) escrito (?:aqui|ali|nessa tela|nessa imagem)(?:,)? em portugues`
+      );
+      var SCREENFUL = whole(`${TRANSLATE} (?:a|essa|esta) tela (?:toda|inteira)${INTO}`, `${TRANSLATE} tudo (?:que (?:esta|ta) )?(?:escrito )?na tela${INTO}`);
+      var PLAY = "(?:jogada|jogadinha|play|lance|clipe?|clip|video)";
+      var THIS = "(?:(?:n?d?ess[ea]|n?d?est[ea]|d?[ao]|minha|meu)(?: ultim[oa]| minha| meu)*)";
+      var ZAP = "(?:whatsapp|whats|zap|wpp|whatssap)";
+      var LIGHT = `(?: e)?(?: (?:deixa|faz|fica))? ?(?:(?:mais )?leve)?(?: (?:pra|para|pro) (?:(?:eu )?(?:mandar|enviar)(?: (?:no|pelo|pro) ${ZAP})?|(?:o )?${ZAP}))?`;
+      var CUTS = [
+        new RegExp(`^(?:corta|corte|cortar|recorta|pega|deixa so|separa) (?:so )?(?:os |o )?(?:ultimos? )?(?<n>${COUNT}|meio) (?<unit>segundos?|minutos?)(?: finais| final)?(?: (?:de )?${THIS} ${PLAY})?${LIGHT}$`),
+        new RegExp(`^(?:deixa|deixe|faz|prepara|prepare|arruma|comprime|diminui|encolhe) ${THIS} ${PLAY} ?(?:(?:mais )?leve)?(?: (?:pra|para|pro) (?:(?:eu )?(?:mandar|enviar)(?: (?:no|pelo|pro) ${ZAP})?|(?:o )?${ZAP}))?$`),
+        new RegExp(`^(?:manda|mande|envia|passa|joga) ${THIS} ${PLAY} (?:pro|pra o|para o|no|pelo) ${ZAP}$`)
+      ];
+      var WHEN = "(?<when>hoje|ontem|(?:[nd]?essa|[nd]?esta|na|da) semana|nos ultimos (?:sete|7) dias)";
+      var SPENT = [
+        [new RegExp(`^(?:quanto tempo|quantas horas) (?:eu )?(?:ja )?(?:(?:fiquei|passei|gastei|perdi) (?:(?:n[oa]s?|em|com [oa]|(?:usando|vendo|mexendo n)(?: ?[oa])?) |(?=jogando))|usei (?:[oa] )?)(?<app>.{2,30}?)(?: ${WHEN})?$`), "ask"],
+        [new RegExp(`^quanto (?:eu )?(?:fiquei|passei) (?:n[oa]|em|usando [oa]|vendo) (?<app>.{2,30}?)(?: ${WHEN})?$`), "ask"],
+        [new RegExp(`^(?:(?:mostra|ve|qual|quanto)(?: foi| e| deu)? )?(?:o )?(?:meu )?tempo (?:de tela|em cada (?:programa|app|site)|(?:d|n)os (?:programas|apps))(?: de)?(?: ${WHEN})?$`), "all"],
+        [new RegExp(`^(?:quais|que|qual(?: foi)?) (?:os |o )?(?:programas?|apps?|sites?) (?:que )?(?:eu )?mais (?:usei|uso|fiquei)(?: ${WHEN})?$`), "all"],
+        [new RegExp(`^(?:onde|no que|em que) (?:foi parar |foi |gastei |passei |vai )?(?:o )?(?:meu )?(?:tempo|dia)(?: ${WHEN})?$`), "all"]
+      ];
+      var SPAN = `(?<n>${COUNT}|meia) ?(?<unit>horas?|h|minutos?|min)(?: e (?<more>meia|${COUNT})(?: minutos?| min)?)?`;
+      var LIMITS = [
+        new RegExp(`^(?:me )?(?:avis(?:a|e|ar)|cham(?:a|e))(?: me)? (?:se|quando|assim que) (?:eu )?(?:der|completar|fizer|passar(?: de)?|chegar (?:a|em)|bater|ficar(?: mais de)?|jogar(?: mais de)?) ${SPAN} (?:de |d[oa] |n[oa] |em |com [oa] |jogando ?|usando [oa] )?(?<app>.{2,30}?)(?: (?:por dia|todo dia|hoje))?$`),
+        new RegExp(`^(?:me )?(?:avis(?:a|e|ar)) (?:se|quando) (?:eu )?(?<play>jogar) (?:mais de |por )?${SPAN}$`),
+        new RegExp(`^(?:o |meu |o meu )?limite (?:de |d[oa] |para o |pro )?(?<app>.{2,30}?) (?:e|vai ser|fica(?: em)?) (?:de )?${SPAN}(?: por dia)?$`),
+        new RegExp(`^(?:quero |so quero |posso )?(?:ficar )?no maximo ${SPAN} (?:de |d[oa] |n[oa] )(?<app>.{2,30}?)(?: por dia)?$`)
+      ];
+      var NO_LIMIT = /^(?:tira|tire|remove|apaga|cancela|esquece|sem) (?:o |meu |o meu )?(?:limite|aviso) (?:de tempo )?(?:de |d[oa] )(?<app>.{2,30})$/;
+      var PLACES = /\b(?:trabalho|academia|casa|rua|escola|faculdade|aula|banho|cama|sentad[oa]|hospital|transito|onibus|viagem|reuniao|chamada|foco|mercado|almoco|sol|aqui|fila|pe|dinheiro|reais|mes|celular|telefone|sol|chuva|frente|lugar|reais|juros)\b/;
+      var GAME = /^(?:jogo|jogos|jogando|game|games)$/;
+      function understandSpent(flat) {
+        if (/^(?:para|pare|nao precisa) (?:de )?(?:mais )?(?:contar|medir|marcar) (?:o )?(?:meu )?tempo (?:d|n)[oe]s? (?:programas|apps|tela)$/.test(flat)) return { type: "spent", do: "set", on: false };
+        if (/^(?:volta a |pode |quero que voce )?(?:contar|conta|conte|medir) (?:o )?(?:meu )?tempo (?:d|n)[oe]s? (?:programas|apps|tela)$/.test(flat)) return { type: "spent", do: "set", on: true };
+        if (/^(?:apaga|limpa|esquece|zera) (?:o )?(?:meu )?tempo (?:d|n)[oe]s? (?:programas|apps|tela)$/.test(flat)) return { type: "spent", do: "clear" };
+        if (/^(?:quais|mostra|ver?)(?: sao)?(?: os)?(?: meus)? limites(?: de tempo| dos programas)?$/.test(flat)) return { type: "spent", do: "limits" };
+        const off = NO_LIMIT.exec(flat)?.groups;
+        if (off) return { type: "spent", do: "no-limit", app: GAME.test(off.app) ? "game" : off.app };
+        for (const shape of LIMITS) {
+          const g = shape.exec(flat)?.groups;
+          if (!g) continue;
+          const app = g.play ? "game" : g.app;
+          if (PLACES.test(app)) return null;
+          const hours = /^h/.test(g.unit);
+          const more = g.more === "meia" ? 30 : g.more ? count(g.more) : 0;
+          const minutes = g.n === "meia" ? hours ? 30 : null : count(g.n) * (hours ? 60 : 1) + (hours ? more : 0);
+          if (!minutes || minutes > 24 * 60) return null;
+          return { type: "spent", do: "limit", app: GAME.test(app) ? "game" : app, minutes };
+        }
+        for (const [shape, kind] of SPENT) {
+          const g = shape.exec(flat)?.groups;
+          if (!g) continue;
+          const when = g.when === "ontem" ? "yesterday" : /semana|dias/.test(g.when ?? "") ? "week" : "today";
+          if (kind === "all") return { type: "spent", do: "all", when };
+          if (PLACES.test(g.app)) return null;
+          if (GAME.test(g.app)) return { type: "game-mode", do: "time", week: when === "week" };
+          return { type: "spent", do: "ask", app: g.app, when };
+        }
+        return null;
+      }
+      var MONTHS = "janeiro fevereiro marco abril maio junho julho agosto setembro outubro novembro dezembro".split(" ");
+      var DAY = `(?:n?o )?(?:dia )?(?<day>\\d{1,2}|primeiro)o?(?: de | do |/| )(?<month>${MONTHS.join("|")}|\\d{1,2})(?:(?: de |/| )(?:19|20)\\d\\d)?|(?<near>hoje|amanha)`;
+      var BDAY = "(?:aniversario|niver)";
+      var WHO = "(?<who>[a-z][a-z ]{1,40}?)";
+      var OF = "(?:d[aeo] |d[oa]s )";
+      var MINE = /^(?:meu|minha|eu|mim|voce|vc|seu|sua)$/;
+      var ADD = [
+        new RegExp(`^(?:(?:anota|guarda|lembra|marca|me lembra)(?: ai)?(?: que| d[oe])? )?(?:o )?${BDAY} ${OF}(?:a |o )?${WHO} (?:e |eh |cai |sera |vai ser )?(?:em |n?o )?(?:${DAY})$`),
+        new RegExp(`^(?:(?:anota|guarda|lembra)(?: ai)?(?: que)? )?(?:[ao] )?${WHO} (?:faz(?: anos| ${BDAY})|nasceu|aniversaria) (?:em |n?o )?(?:${DAY})$`)
+      ];
+      var ASK = [
+        new RegExp(`^(?:quando|que dia) (?:e|eh|cai|vai ser)(?: que e)? (?:o )?${BDAY} ${OF}(?:a |o )?${WHO}$`),
+        new RegExp(`^(?:quando|que dia)(?: e)?(?: que)? (?:[ao] )?${WHO} (?:faz(?: anos| ${BDAY})|nasceu)$`)
+      ];
+      var LIST = new RegExp(`^(?:(?:quais|mostra|ve|lista|quais sao|tem)(?: algum)? )?(?:os |meus )?(?:proximos |algum )?(?:aniversarios?|niver)(?: (?:que eu (?:anotei|guardei)|(?:d[eo]|n?esse|deste|desse) mes|guardados|anotados|chegando))?$|^quem faz (?:anos|${BDAY})(?: (?:hoje|esse mes|este mes|essa semana|amanha))?$`);
+      var DROP = new RegExp(`^(?:esquece|apaga|tira|remove) (?:o )?${BDAY} ${OF}(?:a |o )?${WHO}$`);
+      function understandBirthday(said, text, now = /* @__PURE__ */ new Date()) {
+        const flat = said.replace(/\b1[ºª°]/g, "1");
+        const person = (who) => {
+          const own = /^(?:meu|minha) /.exec(who);
+          const name = own ? who.slice(own[0].length) : who;
+          if (!name || MINE.test(name) || name.split(" ").length > 4) return null;
+          const said2 = spoken(text, name);
+          return { who: own ? said2 : said2.replace(new RegExp("(?<=^|\\s)(?!d[aeo]s?\\s)\\p{L}", "gu"), (c) => c.toUpperCase()), ...own && { mine: own[0].trim() } };
+        };
+        if (LIST.test(flat)) return { type: "birthday", do: "list" };
+        const drop = DROP.exec(flat)?.groups;
+        if (drop) return person(drop.who) && { type: "birthday", do: "drop", ...person(drop.who) };
+        for (const shape of ASK) {
+          const g = shape.exec(flat)?.groups;
+          if (g && person(g.who)) return { type: "birthday", do: "ask", ...person(g.who) };
+        }
+        for (const shape of ADD) {
+          const g = shape.exec(flat)?.groups;
+          if (!g || !person(g.who)) continue;
+          let [day, month] = [g.day === "primeiro" ? 1 : Number(g.day), MONTHS.indexOf(g.month) + 1 || Number(g.month)];
+          if (g.near) {
+            const date = new Date(now);
+            if (g.near === "amanha") date.setDate(date.getDate() + 1);
+            [day, month] = [date.getDate(), date.getMonth() + 1];
+          }
+          if (month < 1 || month > 12 || day < 1 || day > new Date(2024, month, 0).getDate()) return null;
+          return { type: "birthday", do: "add", ...person(g.who), day, month };
+        }
+        return null;
+      }
+      var YOU = "(?:voce|vc|tu)";
+      var GROWTH = whole(`(?:(?:em )?(?:que|qual)(?: e)?(?: o)?(?: seu)? nivel(?: ${YOU})?(?: (?:esta|ta|e|chegou))?(?: ${YOU})?)`, `(?:mostra |ve |como (?:esta|vai) )?(?:a )?sua evolucao`, `(?:quais|que) truques ${YOU} (?:sabe|tem|aprendeu)(?: fazer)?`, `como (?:e que )?(?:eu )?(?:faco|faz|${YOU})?(?: pra| para)?(?: ${YOU})? ?(?:evoluir|evolui|subir de nivel|sobe de nivel)`);
+      var TRICKS = [
+        [whole("(?:da|faz|dar|fazer|da ai|quero ver)(?: um| o)? (?:salto )?mortal"), "flip"],
+        [whole("(?:da|faz|dar|fazer|quero ver)(?: uma| a)? pirueta"), "spin"],
+        [whole("(?:da|faz|dar|fazer)(?: um| o)? pulo duplo"), "double"],
+        [whole("(?:joga|solta|faz)(?: uns| um)? confetes?", "(?:solta|faz) (?:uma )?chuva de confetes?"), "confetti"],
+        [whole(`(?:faz|faca|mostra|me mostra|quero ver|sabe fazer)(?: ai)?(?: um| seus?| o seu)?(?: outro)? (?:truques?|gracinha|graca)(?: novo| ai)?`), "any"]
+      ];
+      var SLEEP = whole(`(?:suspend(?:e|a|er)|hiberna|adormece) ${PC}`, `(?:poe|bota|coloca|deixa|manda) ${PC} (?:pra |para |a |em )?(?:dormir|dormindo|suspensao|suspenso|modo de suspensao)`, `modo (?:de )?suspensao`);
+      var SETUP = whole(
+        `(?:da|tem como|posso|consigo|como (?:eu )?(?:faco|faz)?(?: pra| para)?)(?: pra| para| eu)* (?:ligar|acordar) ${PC} (?:pelo|com o|do) (?:meu )?(?:iphone|celular|telefone)`,
+        `(?:prepara|ajusta|configura|arruma) ${PC} (?:pra|para) (?:(?:eu )?(?:ligar|acordar)|ser (?:ligado|acordado))(?: (?:pelo|com o|do) (?:meu )?(?:iphone|celular|telefone))?`
+      );
+      var WAKE = whole(`(?:liga|ligue|ligar|acorda|acorde|acordar|desperta) ${PC}`);
+      function understandPower(flat) {
+        if (SLEEP.test(flat)) return { type: "power", action: "sleep" };
+        if (SETUP.test(flat)) return { type: "wake-pc", do: "setup" };
+        return WAKE.test(flat) ? { type: "wake-pc", do: "on" } : null;
+      }
+      function understandMore(flat, text) {
+        if (SCREENFUL.test(flat)) return { type: "screen-text", whole: true, to: "pt" };
+        if (SCREEN.test(flat)) return { type: "screen-text", whole: false, to: "pt" };
+        for (const shape of CUTS) {
+          const m = shape.exec(flat);
+          if (!m) continue;
+          const { n, unit } = m.groups ?? {};
+          const seconds = !n ? null : n === "meio" ? 30 : count(n) * (/^m/.test(unit) ? 60 : 1);
+          return { type: "clip", do: "cut", ...seconds && { seconds } };
+        }
+        if (GROWTH.test(flat)) return { type: "growth", do: "show" };
+        const trick = TRICKS.find(([shape]) => shape.test(flat));
+        if (trick) return { type: "growth", do: "trick", name: trick[1] };
+        return understandAfar(flat, text);
+      }
+      var understandAfar = (flat, text) => understandPower(flat) ?? understandBirthday(flat, text) ?? understandSpent(flat);
+      module.exports = { understandMore, understandAfar };
     }
   });
 
@@ -9646,7 +9817,7 @@ $p = Get-Process -Name 'Abre ai' -ErrorAction SilentlyContinue | Where-Object { 
   var require_wearwords = __commonJS({
     "../src/main/wearwords.js"(exports, module) {
       "use strict";
-      var THING = "(?:bone|chapeu|faixa(?: d[oa] (?:meu )?[a-z]+)?|oculos(?: escuros?)?|acessorios?|roupas?|enfeites?)";
+      var THING = "(?:bone|chapeu|faixa(?: d[oa] (?:meu )?[a-z]+)?|oculos(?: escuros?)?|flor|coroa|acessorios?|roupas?|enfeites?)";
       var RULES = [
         [new RegExp(`^(?:tira|tire|tirar|nao usa|nao use|para de usar|guarda)(?: (?:ess[ea]s?|est[ea]s?|[oa]s?|seus?|suas?|todos os))* ${THING}$|^(?:sem|nao quero) ${THING}$`), "off"],
         [new RegExp(`^(?:poe|coloca|coloque|veste|vista|usa|use|pode usar|volta a usar|bota)(?: de volta)?(?: (?:[oa]s?|seus?|suas?|um|uma))* ${THING}(?: de volta| de novo)?$`), "on"],
@@ -10923,6 +11094,7 @@ ${said.otto}` : said.otto, at, by };
       var { understandCaption } = require_captionwords();
       var { understandLamp } = require_lampwords();
       var { understandHandy } = require_handywords();
+      var { understandMore, understandAfar } = require_morewords();
       var { understandDaily } = require_dailywords();
       var { understandMeeting } = require_meetingwords();
       var { understandWear } = require_wearwords();
@@ -12112,7 +12284,7 @@ ${said.otto}` : said.otto, at, by };
         const known = (name) => apps.some((one) => plain(one.name).toLowerCase() === name || name.length > 3 && plain(one.name).toLowerCase().split(/[^a-z0-9]+/).includes(name));
         const link = text.match(/https?:\/\/[^\s"<>]+/i)?.[0] ?? null;
         const page = link ? flatten(clean(text.replace(link, " "))).replace(/\s+/g, " ").trim().replace(/^otto /, "") : flat;
-        return understandMeeting(bare, noting) ?? understandCaption(bare) ?? understandDaily(bare) ?? understandHandy(bare, text) ?? understandLamp(bare) ?? understandResume(bare) ?? understandWear(bare) ?? understandPage(page.replace(/\br\$ ?/g, "r "), link) ?? understandSound(bare, known);
+        return understandMeeting(bare, noting) ?? understandCaption(bare) ?? understandDaily(bare) ?? understandHandy(bare, text) ?? understandMore(bare, text) ?? understandLamp(bare) ?? understandResume(bare) ?? understandWear(bare) ?? understandPage(page.replace(/\br\$ ?/g, "r "), link) ?? understandSound(bare, known);
       }
       function understand(said, options = {}) {
         const text = said.normalize("NFC");
@@ -12127,6 +12299,8 @@ ${said.otto}` : said.otto, at, by };
         const flat = options.tools && flatten(clean(text)).replace(/\s+/g, " ").trim().replace(/^(?:(?:ei|oi|o) )?otto |^por favor | por favor$/g, "");
         const lamp = !options.tools && understandLamp(spare(text));
         if (lamp) return lamp;
+        const afar = !options.tools && understandAfar(spare(text), text);
+        if (afar) return afar;
         const own = flat && (understandNew(flat, text, options) ?? understandCare(flat) ?? understandGame(flat) ?? understandAgenda(flat) ?? understandCopies(flat) ?? understandBusy(flat) ?? (options.reading ? null : understandText(flat)));
         if (own) return own;
         const print = flat && !options.reading && understandPrint(flat, text);
@@ -13194,6 +13368,7 @@ ${said.otto}` : said.otto, at, by };
           this.aqua = null;
           this.game = this.clip = this.prints = null;
           this.speakers = this.resume = this.pages = this.meeting = this.wardrobe = this.captions = this.sorter = this.quiz = this.caretaker = this.lamps = null;
+          this.spent = this.birthdays = this.growth = this.waker = null;
           this.english = this.seize = this.moments = this.night = this.englishReady = null;
           this.opening = null;
           this.myapps = null;
@@ -13251,6 +13426,10 @@ ${said.otto}` : said.otto, at, by };
             "screen-text": (w, options) => this.seize?.plan(w, options) ?? { say: "Isso só funciona no computador." },
             moment: (w) => this.moments?.plan(w) ?? { say: "Isso só funciona no computador." },
             night: (w) => !this.night || w.bare && !this.night.late ? this.chat({ type: "chat", topic: "night" }) : this.night.plan(w),
+            spent: (w) => this.spent?.plan(w) ?? { say: "Isso só funciona no computador." },
+            birthday: (w) => this.birthdays?.plan(w) ?? { say: "Isso só funciona no computador." },
+            growth: (w) => this.growth?.plan(w) ?? { say: "Isso só funciona no computador." },
+            "wake-pc": (w) => this.waker?.plan(w) ?? { say: "Isso só funciona no Windows." },
             wear: (w) => this.wardrobe?.plan(w) ?? null,
             "open-url": async ({ url }) => {
               const link = this.pages?.address(url);
@@ -13667,6 +13846,12 @@ ${said.otto}` : said.otto, at, by };
           return { say: "", title: "Bloqueando.", quiet: true };
         }
         async power({ action }, { sure = false } = {}) {
+          if (action === "sleep") {
+            if (!this.waker) return { say: "Isso só funciona no Windows." };
+            if (!sure) return { say: "Ponho o computador para dormir agora?", confirm: { type: "power", action } };
+            setTimeout(() => void this.waker.sleep(), 2500).unref?.();
+            return { say: "Boa soneca para o PC. Para acordar, mexa no mouse, ou peça no iPhone.", quiet: true };
+          }
           const again = action === "restart";
           if (!sure) return { say: `${again ? "Reinicio" : "Desligo"} o computador agora?`, text: "Salve antes o que estiver aberto.", confirm: { type: "power", action } };
           await this.pc.power(action);
@@ -16329,6 +16514,12 @@ ${known}` : SYSTEM;
       var AWAY = "Não achei o computador. Ele precisa estar ligado, com o Otto aberto e no mesmo Wi-Fi que o iPhone.";
       var LOST = "O computador recebeu e não respondeu. Veja lá se deu certo antes de pedir de novo.";
       var TROUBLE = { away: AWAY, lost: LOST, denied: "O iPhone não me deixa ver a rede. Nos Ajustes dele, em Otto, ligue Rede Local." };
+      var ASLEEP = {
+        "": "O computador acordou.",
+        away: "Chamei e ele não acordou. Isso só funciona com o PC dormindo, nunca desligado, e no mesmo Wi-Fi. No PC, diga ao Otto: prepara o pc para acordar pelo iPhone.",
+        unknown: "Ainda não sei como acordar esse computador. Com ele ligado, me peça qualquer coisa de lá uma vez, e eu aprendo.",
+        denied: TROUBLE.denied
+      };
       var ANSWER_WITHIN = 2 * 6e4;
       var [NAME, AFTER, MOST] = ["computador", 1500, 300];
       var SHARED = ["id", "kind", "cents", "what", "category", "from", "day", "parts", "whole", "count", "each"];
@@ -16370,6 +16561,17 @@ ${known}` : SYSTEM;
           if (got.trouble) return { ok: false, code: "away", message: TROUBLE[got.trouble], lost: got.trouble === "lost" };
           if (got.owed) this.owed = this.now();
           return { ...got, message: got.say, buttons: (got.buttons ?? []).map((one) => ({ ...one, id: `pc:${one.id}` })) };
+        }
+        /** Ele está dormindo: quem chama pela rede e espera a resposta é Elo.swift. */
+        async wake() {
+          if (!this.linked) return { ok: false, message: NOT_LINKED };
+          const { trouble = "" } = await new Promise((done) => {
+            const id = ++this.count;
+            this.calls.set(id, ({ error }) => done({ trouble: error ?? "" }));
+            this.casa.acorda(id);
+          });
+          const say = ASLEEP[trouble] ?? ASLEEP.away;
+          return trouble ? { ok: false, message: say } : { ok: true, say };
         }
         /** Um pedido que já se sabe que é dele. */
         async wish(text) {
@@ -16480,8 +16682,9 @@ ${known}` : SYSTEM;
         "app-missing": ({ name }) => `Ainda não sei abrir ${name || "esse aplicativo"} no iPhone.`,
         roam: () => "No iPhone eu moro na ilha, e a Apple não me deixa passear.",
         come: () => "Estou aqui na ilha.",
-        help: () => "Faço timer e lembrete, anoto gastos e quem te deve, faço o resumo da semana, notas e compras, digo a previsão do tempo, o dólar e as notícias, confiro se uma mensagem é golpe, faço contas, lembro do que você me conta e converso. Com o computador ligado, também acendo e apago as luzes. Viro bicho e mudo de cor."
+        help: () => "Faço timer e lembrete, anoto gastos e quem te deve, faço o resumo da semana, notas e compras, digo a previsão do tempo, o dólar e as notícias, confiro se uma mensagem é golpe, faço contas, lembro do que você me conta e converso. Com o computador ligado, também acendo e apago as luzes, acordo o PC que está dormindo e guardo aniversários. Viro bicho e mudo de cor."
       };
+      var SETUP = "Funciona com o PC dormindo, não desligado. No Otto do PC, diga: prepara o pc para acordar pelo iPhone. Depois ponha ele para dormir e me peça aqui: acorda o pc.";
       var SCAM = "https://oveelhafps-bit.github.io/e-golpe/";
       var PRIVACY = "Só ouço quando você me chama, e o microfone fecha quando você termina. O que eu não resolvo sozinho vai, em texto, para a IA da chave que você pôs.";
       function create(casa) {
@@ -16566,6 +16769,12 @@ ${known}` : SYSTEM;
           if (["money-ask", "week"].includes(wish.type) && said) {
             const both = await computer.total(said);
             if (both) return both;
+          }
+          if (wish.type === "wake-pc") {
+            if (wish.do === "setup") return { say: SETUP };
+            const got = await computer.wake();
+            if (got.ok) return got;
+            throw new Error(got.message);
           }
           const lost = wish.type === "find-file";
           const app = (lost || /^(?:open-|app-)/.test(wish.type)) && onPhone(wish.name ?? wish.ask?.said);

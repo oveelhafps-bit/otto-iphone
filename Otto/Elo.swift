@@ -5,14 +5,15 @@ import Network
 /// A ligação com o Otto do computador, só pela rede de casa. A chave veio do código na tela dele (src/main/phone.js), fica no
 /// cofre deste iPhone, e tudo o que vai e volta é cifrado com ela. Uma linha vai, uma linha volta.
 @MainActor final class Elo {
-    enum Trouble: String, Error { case away, lost, denied }
+    enum Trouble: String, Error { case away, lost, denied, unknown }
 
     struct Link: Codable, Equatable {
         var name: String
         var port: UInt16
         var key: Data
         var places: [String]
-        enum CodingKeys: String, CodingKey { case name = "n", port = "p", key = "k", places = "h" }
+        var macs: [String]? // a placa de rede dele, para acordá-lo
+        enum CodingKeys: String, CodingKey { case name = "n", port = "p", key = "k", places = "h", macs = "m" }
 
         /// otto://ligar?d=... Só serve um endereço de dentro de casa.
         init?(_ url: URL) {
@@ -66,13 +67,28 @@ import Network
         guard let link else { throw Trouble.away }
         let answer = try await send(json, link, patience: 2.5)
         // O computador pode mudar de endereço: ele conta os de agora em cada resposta.
-        struct Now: Decodable { var places: [String]?; var name: String? }
-        if let now = try? JSONDecoder().decode(Now.self, from: Data(answer.utf8)), let places = now.places?.filter(Link.near), !places.isEmpty, places != link.places, self.link?.key == link.key {
+        struct Now: Decodable { var places: [String]?; var macs: [String]?; var name: String? }
+        if let now = try? JSONDecoder().decode(Now.self, from: Data(answer.utf8)), self.link?.key == link.key {
             var moved = link
-            moved.places = places
-            keep(moved)
+            if let places = now.places?.filter(Link.near), !places.isEmpty { moved.places = places }
+            if let macs = now.macs?.filter({ Acorda.packet($0) != nil }), !macs.isEmpty { moved.macs = Array(macs.prefix(4)) }
+            if moved != link { keep(moved) }
         }
         return answer
+    }
+
+    /// O computador está dormindo: chama a placa de rede dele e espera o Otto de lá responder.
+    func wake() async throws {
+        guard let link else { throw Trouble.away }
+        let calls = (link.macs ?? []).compactMap(Acorda.packet)
+        guard !calls.isEmpty else { throw Trouble.unknown }
+        let end = Date().addingTimeInterval(25)
+        repeat {
+            Acorda.send(calls, link.places)
+            do { _ = try await say("{\"do\":\"hello\"}"); return } catch Trouble.denied { throw Trouble.denied } catch {}
+            try? await Task.sleep(for: .seconds(1))
+        } while Date() < end
+        throw Trouble.away
     }
 
     func forget() {
@@ -104,6 +120,30 @@ import Network
         guard let got = try? JSONDecoder().decode(Line.self, from: back), got.n == n, let sealed = Data(base64Encoded: got.c),
               let open = try? AES.GCM.open(AES.GCM.SealedBox(combined: sealed), using: key, authenticating: Data("otto1<\(n)".utf8)) else { throw Trouble.lost }
         return String(decoding: open, as: UTF8.self)
+    }
+}
+
+/// O pacote que acorda uma placa de rede: seis FF e o endereço dela dezesseis vezes. Vai direto ao endereço do computador,
+/// porque falar com a rede inteira de uma vez pede uma licença que a Apple não dá a uma conta grátis.
+enum Acorda {
+    nonisolated static func packet(_ mac: String) -> Data? {
+        let parts = mac.split(separator: ":", omittingEmptySubsequences: false)
+        let bytes = parts.compactMap { $0.count == 2 ? UInt8($0, radix: 16) : nil }
+        guard parts.count == 6, bytes.count == 6, bytes.contains(where: { $0 != 0 }) else { return nil }
+        return Data(repeating: 0xFF, count: 6) + (0 ..< 16).flatMap { _ in bytes }
+    }
+
+    static func send(_ packets: [Data], _ places: [String]) {
+        for place in places where !place.hasSuffix(".local") {
+            for port in [NWEndpoint.Port(rawValue: 9)!, NWEndpoint.Port(rawValue: 7)!] {
+                let how = NWParameters.udp
+                how.prohibitedInterfaceTypes = [.cellular]
+                let line = NWConnection(host: NWEndpoint.Host(place), port: port, using: how)
+                line.start(queue: .main)
+                for packet in packets { line.send(content: packet, completion: .contentProcessed { _ in }) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { line.cancel() }
+            }
+        }
     }
 }
 

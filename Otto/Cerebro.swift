@@ -28,6 +28,7 @@ import JavaScriptCore
         casa.setObject({ [weak self] (id: Int, json: String) in MainActor.assumeIsolated { self?.fetch(id, json) } } as @convention(block) (Int, String) -> Void, forKeyedSubscript: "pede" as NSString)
         casa.setObject({ [weak self] (id: Int) in MainActor.assumeIsolated { self?.asked.removeValue(forKey: id)?.cancel() } } as @convention(block) (Int) -> Void, forKeyedSubscript: "desiste" as NSString)
         casa.setObject({ [weak self] (id: Int, json: String) in MainActor.assumeIsolated { self?.computer(id, json) } } as @convention(block) (Int, String) -> Void, forKeyedSubscript: "pc" as NSString)
+        casa.setObject({ [weak self] (id: Int) in MainActor.assumeIsolated { self?.wake(id) } } as @convention(block) (Int) -> Void, forKeyedSubscript: "acorda" as NSString)
         casa.setObject({ [weak self] (app: String, site: String) in MainActor.assumeIsolated { self?.open(app, site) } } as @convention(block) (String, String) -> Void, forKeyedSubscript: "abre" as NSString)
         casa.setObject({ [weak self] (json: String) in MainActor.assumeIsolated { self?.changed(Data(json.utf8)) } } as @convention(block) (String) -> Void, forKeyedSubscript: "mudou" as NSString)
         casa.setObject({ [weak self] (json: String) in MainActor.assumeIsolated { self?.rang(Data(json.utf8)) } } as @convention(block) (String) -> Void, forKeyedSubscript: "tocou" as NSString)
@@ -49,9 +50,21 @@ import JavaScriptCore
         Task {
             var heard = Heard()
             do { heard.text = try await elo.say(json) } catch { heard.error = (error as? Elo.Trouble)?.rawValue ?? "away" }
-            guard let data = try? JSONEncoder().encode(heard) else { return }
-            casa.invokeMethod("volta", withArguments: [id, String(decoding: data, as: UTF8.self)])
+            back(id, heard)
         }
+    }
+
+    private func wake(_ id: Int) {
+        Task {
+            var heard = Heard()
+            do { try await elo.wake() } catch { heard.error = (error as? Elo.Trouble)?.rawValue ?? "away" }
+            back(id, heard)
+        }
+    }
+
+    private func back(_ id: Int, _ heard: Heard) {
+        guard let data = try? JSONEncoder().encode(heard) else { return }
+        casa.invokeMethod("volta", withArguments: [id, String(decoding: data, as: UTF8.self)])
     }
 
     func keys(_ keys: [String: String]) {
