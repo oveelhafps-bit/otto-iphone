@@ -11,6 +11,8 @@ import SwiftUI
     private(set) var heard = ""
     private(set) var reply: Reply?
     private(set) var level = 0.0
+    private(set) var computer: String? // o nome do computador ligado
+    var invite: Elo.Link? // o código que a câmera leu, esperando o sim da pessoa
     private(set) var slow = false // está pensando há mais tempo do que o normal
     let looks: Looks
     var pet: (String) -> Void = { _ in } // um gesto do bicho, em bicho/vivo.js
@@ -29,6 +31,7 @@ import SwiftUI
 
     private init() {
         brain.start()
+        computer = brain.elo.link?.name
         looks = brain.looks() ?? Looks(creatures: [], colors: [])
         brain.changed = { [weak self] data in self?.changed(data) }
         brain.rang = { [weak self] data in self?.rang(data) }
@@ -141,6 +144,39 @@ import SwiftUI
         await settle()
     }
 
+    // ---------- o Otto do computador ----------
+    func open(_ url: URL) {
+        if url.host() == "falar" { return listen() }
+        guard url.host() == "ligar" else { return }
+        invite = Elo.Link(url)
+        if invite == nil { reply = Reply(ok: false, say: "Não entendi esse código. Abra outro nos ajustes do Otto do computador.") }
+    }
+
+    func join(_ link: Elo.Link) {
+        stop()
+        (heard, reply, mood, slow) = ("", nil, .thinking, false)
+        working = Task {
+            do {
+                try await brain.elo.join(link)
+                (computer, reply) = (link.name, Reply(ok: true, say: "Pronto, estou ligado ao \(link.name). Peça, por exemplo: abre o YouTube no computador."))
+                brain.linked()
+            } catch {
+                reply = Reply(ok: false, say: (error as? Elo.Trouble) == .denied ? "O iPhone não me deixa ver a rede. Nos Ajustes dele, em Otto, ligue Rede Local e leia o código de novo." : "Não cheguei ao computador. Veja se os dois estão no mesmo Wi-Fi, se o Windows permitiu o Otto na rede, e leia o código de novo.")
+            }
+            pet(reply?.ok == true ? "feliz" : "triste")
+            mood = .rest
+        }
+    }
+
+    /// Voltou para a frente: o que ele anotou longe de casa vai agora.
+    func nudge() { if computer != nil { brain.linked() } }
+
+    func leave() {
+        brain.elo.forget()
+        computer = nil
+        brain.linked()
+    }
+
     func test(_ company: String) async -> Verdict { await brain.test(company) }
 
     func save(_ key: String, for company: String) -> Bool {
@@ -183,11 +219,15 @@ import SwiftUI
         WindowGroup {
             Tela(otto: otto)
                 .preferredColorScheme(.dark)
-                .onOpenURL { if $0.host() == "falar" { otto.listen() } }
-                .onChange(of: phase) { if phase == .active { otto.refresh() } }
+                .onOpenURL { otto.open($0) }
+                .onChange(of: phase) { if phase == .active { otto.refresh(); otto.nudge() } }
                 .task {
                     #if targetEnvironment(simulator)
                     // Para fotografar no simulador: -pede "timer de 10 minutos"
+                    if let text = UserDefaults.standard.string(forKey: "liga"), let url = URL(string: text) {
+                        otto.open(url)
+                        if UserDefaults.standard.bool(forKey: "aceita"), let link = otto.invite { otto.invite = nil; otto.join(link); try? await Task.sleep(for: .seconds(4)) }
+                    }
                     if let text = UserDefaults.standard.string(forKey: "pede") { for one in text.split(separator: "|") { otto.ask(String(one)); try? await Task.sleep(for: .seconds(1.5)) } }
                     #endif
                 }

@@ -6,7 +6,7 @@ private let bounce = Animation.spring(response: 0.42, dampingFraction: 0.74)
 
 /// O fundo é a noite da cor dele; a ilha de verdade, lá em cima, cresce para conversar.
 struct Tela: View {
-    let otto: Otto
+    @Bindable var otto: Otto
     @State private var typed = ""
     @State private var sheet: Page?
     @FocusState private var typing: Bool
@@ -25,6 +25,11 @@ struct Tela: View {
             .padding(.bottom, 10)
             Ilha(otto: otto, chosen: { otto.ask($0) }).ignoresSafeArea(.container, edges: .top)
         }
+        .onChange(of: otto.invite) { if otto.invite != nil { sheet = nil } }
+        .alert("Ligar ao \(otto.invite?.name ?? "computador")?", isPresented: Binding { otto.invite != nil } set: { if !$0 { otto.invite = nil } }, presenting: otto.invite) { link in
+            Button("Ligar") { otto.join(link) }
+            Button("Cancelar", role: .cancel) {}
+        } message: { _ in Text("Só ligue se este código está agora na tela do seu computador. O Otto de lá vai receber seus pedidos e seus gastos.") }
         .sheet(item: $sheet) { page in
             Group { if page == .things { Coisas(otto: otto) } else { Ajustes(otto: otto) } }.presentationDetents([.large]).presentationDragIndicator(.visible)
         }

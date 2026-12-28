@@ -76,6 +76,19 @@ struct Ajustes: View {
             } header: { Text("Chaves grátis para conversar") } footer: {
                 Text("Uma já basta. Elas ficam no cofre deste iPhone, e cada uma só vai para a empresa dela. Timer, gasto, nota e tempo funcionam sem chave.")
             }
+            Section {
+                if let name = otto.computer {
+                    HStack {
+                        Text("Ligado ao \(name)")
+                        Spacer()
+                        Button("Desligar", role: .destructive) { otto.leave() }.buttonStyle(.borderless)
+                    }
+                } else {
+                    Text("No Otto do PC, abra os ajustes e toque em Ligar em “Otto do iPhone”. Depois aponte a câmera do iPhone para o código.")
+                }
+            } header: { Text("Otto do computador") } footer: {
+                Text(otto.computer == nil ? "Aí você pede aqui e acontece lá. Os dois precisam estar no mesmo Wi-Fi." : "Diga “abre o Spotify no computador” ou “como tá meu PC?”. Os gastos daqui também vão para as contas de lá.")
+            }
             Section("Chamar sem abrir o app") {
                 Text("Botão de Ação: Ajustes do iPhone, Botão de Ação, Atalho, Falar com o Otto.")
                 Text("Siri: diga “Pedir ao Otto”.")

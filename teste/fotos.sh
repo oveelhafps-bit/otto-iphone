@@ -32,6 +32,11 @@ P
 pede -pede "vira uma capivara|fica azul|timer de 10 minutos para o macarrão"; foto 5-timer
 xcrun simctl launch "$ID" com.apple.Preferences; sleep 3; foto 6-ilha-timer
 pede -folha things; foto 7-coisas
+node teste/pc.js > sai/codigo.txt 2>> sai/pc.txt & sleep 2
+pede -liga "$(cat sai/codigo.txt)"; foto 8-ligar
+ESPERA=12 pede -liga "$(cat sai/codigo.txt)" -aceita 1 -pede "abre o Spotify no computador"; foto 9-computador
+pede -folha settings; foto 10-ajustes-ligado
+rm sai/codigo.txt
 xcrun simctl terminate "$ID" br.otto.iphone
 xcrun simctl spawn "$ID" log show --last 6m --style compact --predicate 'eventMessage CONTAINS "br.otto.iphone.ilha" OR process == "OttoIlha"' 2>/dev/null | grep -iE "error|fail|crash|exit|denied|timed" | tail -40 > sai/ilha.txt
 ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i otto && cp ~/Library/Logs/DiagnosticReports/*tto* sai/

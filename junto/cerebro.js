@@ -123,6 +123,335 @@
     }
   });
 
+  // ../src/main/ics.js
+  var require_ics = __commonJS({
+    "../src/main/ics.js"(exports, module) {
+      "use strict";
+      var DAY = 24 * 36e5;
+      var NAMES = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+      var FAR = 370 * 60;
+      var zones = /* @__PURE__ */ new Map();
+      function zoneFormat(zone) {
+        if (!zones.has(zone)) {
+          let format = null;
+          try {
+            format = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" });
+          } catch {
+          }
+          zones.set(zone, format);
+        }
+        return zones.get(zone);
+      }
+      function toMs(wall, zone) {
+        if (zone === "UTC") return wall;
+        const format = zone && zoneFormat(zone);
+        if (!format) {
+          const d = new Date(wall);
+          return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds()).getTime();
+        }
+        const shift = (ms) => {
+          const p = Object.fromEntries(format.formatToParts(ms).map(({ type, value }) => [type, Number(value)]));
+          return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(ms / 1e3) * 1e3;
+        };
+        const guess = wall - shift(wall);
+        return wall - shift(guess);
+      }
+      function readDate(value, { TZID, VALUE } = {}) {
+        const m = String(value).match(/^(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)(\d\d)?(Z)?)?$/);
+        if (!m) return null;
+        const [y, mo, d, h = 0, mi = 0, s = 0] = m.slice(1, 7).map((n) => n === void 0 ? void 0 : Number(n));
+        const whole = VALUE === "DATE" || m[4] === void 0;
+        return { wall: Date.UTC(y, mo - 1, d, h, mi, s), whole, zone: m[7] ? "UTC" : whole ? null : TZID ?? null };
+      }
+      function readSpan(value = "") {
+        const m = value.match(/^([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/);
+        if (!m || m[1] === "-") return 0;
+        const [w, d, h, mi, s] = m.slice(2).map((n) => Number(n ?? 0));
+        return (w * 7 + d) * DAY + h * 36e5 + mi * 6e4 + s * 1e3;
+      }
+      var words = (text) => text.replace(/\\[nN]/g, " ").replace(/\\([,;\\])/g, "$1").replace(/\s+/g, " ").trim();
+      function readRule(text) {
+        const rule = Object.fromEntries(text.split(";").map((part) => part.split("=")).filter((p) => p.length === 2).map(([k, v]) => [k.toUpperCase(), v]));
+        const numbers = (key) => rule[key]?.split(",").map(Number).filter(Number.isInteger);
+        return {
+          every: rule.FREQ,
+          step: Math.max(1, Number(rule.INTERVAL) || 1),
+          count: Number(rule.COUNT) || null,
+          until: rule.UNTIL ? readDate(rule.UNTIL) : null,
+          days: rule.BYDAY?.split(",").map((d) => d.match(/^([+-]?\d+)?(SU|MO|TU|WE|TH|FR|SA)$/)).filter(Boolean).map(([, nth, name]) => ({ nth: Number(nth ?? 0), day: NAMES.indexOf(name) })),
+          monthDays: numbers("BYMONTHDAY"),
+          months: numbers("BYMONTH"),
+          pick: numbers("BYSETPOS"),
+          week: Math.max(0, NAMES.indexOf(rule.WKST ?? "MO"))
+        };
+      }
+      function parse(text) {
+        const lines = String(text).replace(/\r?\n[ \t]/g, "").split(/\r?\n/);
+        const events = [];
+        let now = null;
+        let inside = 0;
+        for (const line of lines) {
+          if (line === "BEGIN:VEVENT") now = { except: [] }, inside = 0;
+          else if (!now) continue;
+          else if (line === "END:VEVENT") {
+            const { start, end, span } = now;
+            if (start && !now.cancelled) events.push({ uid: now.uid, title: now.title || "Compromisso", where: now.where ?? "", start, span: end ? Math.max(0, toMs(end.wall, end.zone) - toMs(start.wall, start.zone)) : span ?? (start.whole ? DAY : 0), rule: now.rule, except: new Set(now.except), instead: now.instead });
+            else if (now.cancelled && now.instead) events.push({ uid: now.uid, instead: now.instead, gone: true });
+            now = null;
+          } else if (line.startsWith("BEGIN:")) inside++;
+          else if (line.startsWith("END:")) inside--;
+          else if (!inside) {
+            const m = line.match(/^([A-Z-]+)((?:;[^:;=]+=(?:"[^"]*"|[^:;]*))*):(.*)$/i);
+            if (!m) continue;
+            const [, name, extra, value] = m;
+            const params = Object.fromEntries([...extra.matchAll(/;([^=;]+)=("[^"]*"|[^;]*)/g)].map(([, k, v]) => [k.toUpperCase(), v.replace(/"/g, "")]));
+            if (name === "UID") now.uid = value;
+            else if (name === "SUMMARY") now.title = words(value).slice(0, 120);
+            else if (name === "LOCATION") now.where = words(value).slice(0, 120);
+            else if (name === "STATUS") now.cancelled = value === "CANCELLED";
+            else if (name === "DTSTART") now.start = readDate(value, params);
+            else if (name === "DTEND") now.end = readDate(value, params);
+            else if (name === "DURATION") now.span = readSpan(value);
+            else if (name === "RRULE") now.rule = readRule(value);
+            else if (name === "EXDATE") now.except.push(...value.split(",").map((v) => readDate(v, params)).filter(Boolean).map((d) => d.whole ? `d${d.wall}` : toMs(d.wall, d.zone)));
+            else if (name === "RECURRENCE-ID") now.instead = readDate(value, params);
+          }
+        }
+        return events;
+      }
+      var partsOf = (day) => {
+        const d = new Date(day);
+        return { y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate(), w: d.getUTCDay() };
+      };
+      var monthSize = (y, m) => new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+      function fits(rule, day, first) {
+        const at = partsOf(day);
+        const from = partsOf(first);
+        if (rule.months && !rule.months.includes(at.m + 1)) return false;
+        if (rule.every === "DAILY") return (day - first) / DAY % rule.step === 0 && (!rule.days || rule.days.some(({ day: w }) => w === at.w)) && (!rule.monthDays || rule.monthDays.includes(at.d));
+        if (rule.every === "WEEKLY") {
+          const week = (ms) => Math.floor((ms / DAY + 4 - rule.week) / 7);
+          return (week(day) - week(first)) % rule.step === 0 && (rule.days ?? [{ day: from.w }]).some(({ day: w }) => w === at.w);
+        }
+        const gap = rule.every === "YEARLY" ? at.y - from.y : rule.every === "MONTHLY" ? (at.y - from.y) * 12 + at.m - from.m : NaN;
+        if (Number.isNaN(gap) || gap % rule.step) return false;
+        if (rule.every === "YEARLY" && !rule.months && at.m !== from.m) return false;
+        const size = monthSize(at.y, at.m);
+        const good = (d) => {
+          const w = ((at.w + d - at.d) % 7 + 7) % 7;
+          if (rule.monthDays && !rule.monthDays.some((n) => (n > 0 ? n : size + n + 1) === d)) return false;
+          if (rule.days && !rule.days.some(({ nth, day: wanted }) => wanted === w && (!nth || (nth > 0 ? Math.ceil(d / 7) === nth : Math.ceil((size - d + 1) / 7) === -nth)))) return false;
+          return Boolean(rule.monthDays || rule.days) || d === from.d;
+        };
+        if (!good(at.d)) return false;
+        if (!rule.pick) return true;
+        const all = Array.from({ length: size }, (_, i) => i + 1).filter(good);
+        return rule.pick.some((n) => all.at(n > 0 ? n - 1 : n) === at.d);
+      }
+      function between(events, from, till) {
+        const found = [];
+        const moved = /* @__PURE__ */ new Map();
+        for (const { uid, instead } of events) if (instead) moved.set(uid, (moved.get(uid) ?? /* @__PURE__ */ new Set()).add(instead.whole ? `d${instead.wall}` : toMs(instead.wall, instead.zone)));
+        const add = ({ title, where, span, start: { whole } }, start) => {
+          const end = whole ? toMs(new Date(start).getTime() - new Date(start).getTimezoneOffset() * 6e4 + span) : start + span;
+          if (start < till && (end > from || start >= from)) found.push({ title, where, start, end, whole });
+        };
+        for (const event of events) {
+          if (event.gone) continue;
+          const { start, rule, except, uid, span } = event;
+          if (!rule || event.instead) {
+            add(event, toMs(start.wall, start.zone));
+            continue;
+          }
+          const time = start.wall % DAY;
+          const first = start.wall - time;
+          const skip = moved.get(uid);
+          const last = Math.min(till + 2 * DAY, first + FAR * DAY);
+          let day = rule.count ? first : Math.max(first, first + Math.floor((from - span - 2 * DAY - first) / DAY) * DAY);
+          for (let times = 0; day <= last; day += DAY) {
+            if (day !== first && !fits(rule, day, first)) continue;
+            const wall = day + time;
+            const at = toMs(wall, start.zone);
+            if (rule.until && (rule.until.whole ? day > rule.until.wall : at > toMs(rule.until.wall, rule.until.zone))) break;
+            if (rule.count && ++times > rule.count) break;
+            const key = start.whole ? `d${wall}` : at;
+            if (!except.has(key) && !skip?.has(key)) add(event, at);
+          }
+        }
+        return found.sort((a, b) => Number(b.whole) - Number(a.whole) || a.start - b.start);
+      }
+      module.exports = { parse, between };
+    }
+  });
+
+  // ../src/main/calendar.js
+  var require_calendar = __commonJS({
+    "../src/main/calendar.js"(exports, module) {
+      "use strict";
+      var { parse, between } = require_ics();
+      var FILE = "agenda.json";
+      var REFRESH = 10 * 6e4;
+      var BEFORE = 10 * 6e4;
+      var MOST = 12 * 1024 * 1024;
+      var DAY = 24 * 36e5;
+      var LINK = /(?:https|webcal):\/\/(?:calendar\.google\.com\/calendar\/ical\/[^\s"'<>]+?\.ics|(?:outlook\.(?:live|office365|office)\.com)\/(?:owa\/)?calendar\/[^\s"'<>]+?\.ics)\b/i;
+      var HOSTS = /^(?:calendar\.google\.com|outlook\.(?:live|office365|office)\.com)$/;
+      var HOW = "No computador, abra o Google Agenda, toque na engrenagem, Configurações, e na sua agenda à esquerda. Em Integrar agenda, copie o Endereço secreto no formato iCal e cole nos meus ajustes.";
+      var WEEK = ["domingo", "segunda", "terca", "quarta", "quinta", "sexta", "sabado"];
+      var SAID = ["no domingo", "na segunda", "na terça", "na quarta", "na quinta", "na sexta", "no sábado"];
+      var clock = (ms) => new Date(ms).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+      var midnight = (ms, days = 0) => {
+        const d = new Date(ms);
+        return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days).getTime();
+      };
+      function whenIs(start, now, whole) {
+        const days = Math.round((midnight(start) - midnight(now)) / DAY);
+        const day = days <= 0 ? "hoje" : days === 1 ? "amanhã" : days < 7 ? SAID[new Date(start).getDay()] : `dia ${new Date(start).toLocaleDateString("pt-BR", { day: "numeric", month: "long" })}`;
+        return whole ? day : `${day} às ${clock(start)}`;
+      }
+      var findLink = (text) => String(text).match(LINK)?.[0] ?? null;
+      var Agenda = class {
+        /**
+         * @param fetch  o da rede do Windows
+         * @param warn   ({ title, text }) daqui a pouco começa
+         */
+        constructor({ store, vault, fetch, warn = () => {
+        }, onChange = () => {
+        }, now = Date.now }) {
+          Object.assign(this, { store, vault, fetch, warn, onChange, now });
+          this.events = [];
+          this.link = null;
+          this.warned = /* @__PURE__ */ new Set();
+          this.trouble = null;
+        }
+        get on() {
+          return Boolean(this.link);
+        }
+        view() {
+          return { on: this.on, trouble: this.trouble };
+        }
+        async start() {
+          try {
+            const saved = this.store.read(FILE, null);
+            if (saved) this.link = findLink(await this.vault.decrypt(saved.data));
+          } catch (err) {
+            console.error("[agenda]", err.code ?? err.name);
+          }
+          if (this.link) this.load().catch(() => {
+          });
+          this.onChange(this.view());
+          this.beat = setInterval(() => this.tick(), 3e4);
+          this.beat.unref?.();
+        }
+        stop() {
+          clearInterval(this.beat);
+        }
+        /** Só guarda o endereço depois de ler a agenda por ele. */
+        async connect(text) {
+          const link = findLink(text);
+          if (!link) throw new Error(/calendar\.google\.com/.test(text) ? "Esse é o endereço da página. O certo é o Endereço secreto no formato iCal, que termina em .ics." : "Esse endereço não é de uma agenda do Google ou do Outlook.");
+          const events = await this.read(link);
+          const data = await this.vault.encrypt(link);
+          this.store.write(FILE, { data });
+          Object.assign(this, { link, events, at: this.now(), trouble: null });
+          this.onChange(this.view());
+          const next = this.coming()[0];
+          return { say: `Agenda ligada. ${next ? `O próximo é ${next.title}, ${this.when(next)}.` : "Não há nada marcado nos próximos dias."}` };
+        }
+        disconnect() {
+          this.store.write(FILE, null);
+          Object.assign(this, { link: null, events: [], trouble: null });
+          this.onChange(this.view());
+        }
+        async read(link) {
+          let reply;
+          try {
+            reply = await this.fetch(link.replace(/^webcal:/i, "https:"), { signal: AbortSignal.timeout(2e4), cache: "no-store" });
+          } catch {
+            throw new Error("Não consegui falar com a agenda agora. Veja a internet.");
+          }
+          if (reply.url && !HOSTS.test(new URL(reply.url).hostname)) throw new Error("Esse endereço não abre a agenda.");
+          if (!reply.ok) throw new Error([401, 403, 404, 410].includes(reply.status) ? "O endereço da agenda não vale mais. Pegue o novo e cole nos ajustes." : "A agenda não respondeu agora.");
+          const text = await reply.text();
+          if (text.length > MOST) throw new Error("Essa agenda é grande demais para eu ler.");
+          if (!/^\uFEFF?BEGIN:VCALENDAR/.test(text)) throw new Error("Esse endereço não abre a agenda.");
+          return parse(text);
+        }
+        // Um pedido de cada vez, e nunca troca a agenda nova pela que foi desligada no meio.
+        load() {
+          this.loading ??= (async () => {
+            const { link } = this;
+            try {
+              const events = await this.read(link);
+              if (link === this.link) Object.assign(this, { events, at: this.now(), trouble: null });
+            } catch (err) {
+              if (link === this.link) this.trouble = err.message;
+              throw err;
+            } finally {
+              this.tried = this.now();
+              this.loading = null;
+            }
+          })();
+          return this.loading;
+        }
+        // O que já acabou não interessa hoje.
+        list(from, till) {
+          return between(this.events, from, till);
+        }
+        coming(days = 14) {
+          const now = this.now();
+          return this.list(now, midnight(now, days)).filter(({ whole, start }) => !whole && start > now).sort((a, b) => a.start - b.start);
+        }
+        today() {
+          const now = this.now();
+          return this.on ? this.list(midnight(now), midnight(now, 1)).filter(({ end, whole }) => whole || end > now) : [];
+        }
+        tick() {
+          if (!this.on) return;
+          if (this.now() - (this.tried ?? 0) >= REFRESH) this.load().catch(() => {
+          });
+          const now = this.now();
+          for (const { title, where, start } of this.coming(2)) {
+            const key = `${start} ${title}`;
+            if (start - now > BEFORE || this.warned.has(key)) continue;
+            this.warned.add(key);
+            const minutes = Math.max(1, Math.round((start - now) / 6e4));
+            this.warn({ title, text: [`Começa em ${minutes === 1 ? "um minuto" : `${minutes} minutos`}, às ${clock(start)}`, place(where)].filter(Boolean).join("\n") });
+          }
+        }
+        when({ start, whole }) {
+          return whenIs(start, this.now(), whole);
+        }
+        /** wish: { do: 'next' | 'list' | 'off', day: 0, 1, 2, 'week' ou o nome do dia } */
+        async plan({ do: what, day = 0 }) {
+          if (!this.on) return { say: `Ainda não estou ligado à sua agenda. ${HOW}`, title: "Agenda não ligada", text: HOW };
+          if (this.now() - (this.at ?? 0) > 6e4) await this.load().catch((err) => {
+            if (!this.at) throw err;
+          });
+          const old = this.trouble && this.now() - this.at > 30 * 6e4 ? ` Li a agenda pela última vez ${this.when({ start: this.at })}.` : "";
+          if (what === "next") {
+            const [next] = this.coming();
+            return { say: (next ? `${next.title}, ${this.when(next)}.` : "Não há nada marcado nas próximas duas semanas.") + old };
+          }
+          const now = this.now();
+          const ahead = typeof day === "number" ? day : day === "week" ? 0 : (WEEK.indexOf(day) - new Date(now).getDay() + 7) % 7;
+          const events = this.list(midnight(now, ahead), midnight(now, day === "week" ? 7 : ahead + 1)).filter(({ end, whole }) => whole || end > now);
+          const name = day === "week" ? "nos próximos sete dias" : ahead < 2 ? ["hoje", "amanhã"][ahead] : SAID[new Date(midnight(now, ahead)).getDay()];
+          if (!events.length) return { say: `Nada marcado ${name}.${old}` };
+          const lines = events.slice(0, 8).map((e) => {
+            const spot = place(e.where);
+            const at = day === "week" ? this.when(e) : e.whole ? "o dia todo" : `às ${clock(e.start)}`;
+            return `${e.title}, ${at}${spot ? ` (${spot})` : ""}`;
+          });
+          const more = events.length > 8 ? ` E mais ${events.length - 8}.` : "";
+          return { say: `Você tem ${events.length === 1 ? "um compromisso" : `${events.length} compromissos`} ${name}: ${lines.join("; ")}.${more}${old}` };
+        }
+      };
+      var place = (where = "") => /^https?:/.test(where) ? "por vídeo" : where.split(",")[0].slice(0, 60);
+      module.exports = { Agenda, findLink, whenIs, clock, midnight };
+    }
+  });
+
   // ../src/main/parser.js
   var require_parser = __commonJS({
     "../src/main/parser.js"(exports, module) {
@@ -8211,6 +8540,513 @@ $p = Get-Process -Name 'Abre ai' -ErrorAction SilentlyContinue | Where-Object { 
     }
   });
 
+  // ../src/main/routinewords.js
+  var require_routinewords = __commonJS({
+    "../src/main/routinewords.js"(exports, module) {
+      "use strict";
+      var { SMALL, plain, toNumber } = require_parser();
+      var WEEK = ["domingo", "segunda", "terca", "quarta", "quinta", "sexta", "sabado"];
+      var EVERY = [0, 1, 2, 3, 4, 5, 6];
+      var NAMES = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
+      var MOST = 8;
+      var ALLOWED = /* @__PURE__ */ new Set([
+        "open-app",
+        "open-site",
+        "open-folder",
+        "open-settings",
+        "web-search",
+        "play",
+        "media",
+        "volume",
+        "time",
+        "date",
+        "timer",
+        "timer-list",
+        "note-list",
+        "focus",
+        "lyrics",
+        "weather",
+        "status",
+        "screenshot",
+        "show-desktop",
+        "lock",
+        "creature",
+        "color",
+        "roam",
+        "shrink",
+        "money-ask",
+        "now-playing",
+        "chance",
+        "brief",
+        "say"
+      ]);
+      var TOASTS = /* @__PURE__ */ new Set(["mute", "unmute", "off", "list", "last"]);
+      var NUMBER = new RegExp(`^(?:${SMALL}|\\d+|meia)(?: por cento)?$`);
+      var flat = (text) => plain(text.normalize("NFC")).replace(/[^a-z0-9:/ ]+/g, " ").replace(/\s+/g, " ").trim();
+      var TELL = "(?:(?:me |pra mim )?(?:fal(?:a|e|ar)|diz(?:er)?|diga|cont(?:a|e|ar)|mostr(?:a|e|ar)|l(?:e|er|eia)|da|de|dar)(?: me| pra mim)? )?";
+      var SHORT = [
+        [new RegExp(`^${TELL}(?:o |a |como (?:esta|vai estar|ta) o )?(?:tempo|clima|previsao(?: do tempo)?)(?: de hoje| hoje)?$`), "qual a previsão do tempo para hoje?"],
+        [new RegExp(`^${TELL}(?:as |o que |quais )?(?:minhas )?(?:contas?(?: (?:do dia|de hoje|a pagar|a vencer|que (?:vencem|vou pagar|falta pagar)|para pagar|pra pagar))?|vence hoje)$`), "o que vence essa semana?"],
+        [new RegExp(`^${TELL}(?:os |quais )?(?:meus )?lembretes(?: de hoje| do dia)?$`), "quais lembretes eu tenho?"],
+        [new RegExp(`^${TELL}(?:o )?(?:bom dia|resumo(?: do (?:meu )?dia)?)$`), "resumo do dia"],
+        [/^(?:silenci(?:a|ar|e) (?:as |todas as )?notificacoes|tira(?:r)? (?:as )?notificacoes)$/, "não perturbe"]
+      ];
+      function stepOf(text, known) {
+        const said = text.trim().replace(/^(?:e|depois|a[ií]|ent[ãa]o|tamb[ée]m)\s+/i, "").replace(/[\s,.;!]+$/, "");
+        if (!said) return null;
+        const whole = SHORT.find(([pattern]) => pattern.test(flat(said)))?.[1] ?? said;
+        const wish = known(whole);
+        const fine = wish && !wish.question && !wish.unsure && (ALLOWED.has(wish.type) || wish.type === "toasts" && TOASTS.has(wish.do));
+        return fine ? { text: whole, wish } : null;
+      }
+      function stepsOf(text, known) {
+        const pieces = text.split(/(\s*[,;.]\s+(?:e\s+|depois\s+)*|\s+e\s+(?:depois\s+)?|\s+depois\s+)/i);
+        const parts = pieces.filter((_, i) => i % 2 === 0);
+        const seams = pieces.filter((_, i) => i % 2);
+        for (let i = parts.length - 1; i > 0; i--) {
+          if (NUMBER.test(flat(parts[i]))) parts.splice(i - 1, 2, parts[i - 1] + seams.splice(i - 1, 1)[0] + parts[i]);
+        }
+        let bad = null;
+        const from = (at, verb) => {
+          if (at >= parts.length) return [];
+          let joined = "";
+          for (let end = at; end < parts.length; end++) {
+            joined += (end > at ? seams[end - 1] : "") + parts[end];
+            const step = stepOf(joined, known) ?? (verb && end === at ? stepOf(`${verb} ${joined}`, known) : null);
+            const rest = step && from(end + 1, step.text.split(" ")[0]);
+            if (rest) return [step.text, ...rest];
+          }
+          bad ??= parts[at];
+          return null;
+        };
+        const steps = from(0, null);
+        if (steps && steps.length > MOST) return { bad: null, many: true };
+        return steps ? { steps } : { bad: bad?.trim() || text };
+      }
+      var CLOCK = new RegExp(`(?:^|\\s)(?:as |a |pelas |ao |a )?(?:(meio dia|meia noite)|(\\d{1,2}|${SMALL}\\b)(?::| ?h ?| horas? e | e (?=meia|\\d|${SMALL}))?(\\d{2}|meia|${SMALL}\\b)?(?: ?h(?:oras?)?)?(?: em ponto)?)(?: (?:da|de|a) (madrugada|manha|tarde|noite))?(?=$|\\s)`);
+      var DAYS = new RegExp(`^(?:(todos? (?:os )?dias?(?: (?:de|pela) manha)?|diariamente)|(de segunda (?:a|ate) sexta|(?:todo|nos|todos os) dias? (?:uteis|util|de semana))|((?:todo|nos|todos os) (?:fim|fins|finais) de semana)|(?:tod[oa]s?|a?n?[ao]s) (?:[ao]s )?((?:${WEEK.join("|")})s?(?: feiras?)?(?:(?: | e )(?:${WEEK.join("|")})s?(?: feiras?)?)*))(?=$| )`);
+      function daysOf([, all, work, ends, named]) {
+        if (all) return EVERY;
+        if (work) return [1, 2, 3, 4, 5];
+        if (ends) return [0, 6];
+        return WEEK.flatMap((name, day) => named.includes(name) ? [day] : []);
+      }
+      function hourOf([, noon, h, m, period]) {
+        if (noon) return { hour: noon === "meio dia" ? 12 : 0, minute: 0 };
+        let hour = toNumber(h);
+        const minute = m === "meia" ? 30 : m ? toNumber(m) : 0;
+        if (!(hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59)) return null;
+        if ((period === "tarde" || period === "noite") && hour < 12) hour += 12;
+        if (period === "madrugada" && hour === 12) hour = 0;
+        if (!period && hour >= 1 && hour < 5 && h.length < 2) hour += 12;
+        return { hour, minute };
+      }
+      function pairs(text) {
+        const words = text.trim().split(/\s+/);
+        return words.map((word) => ({ word, bare: flat(word) })).filter(({ bare, word }) => bare || /[,;]/.test(word));
+      }
+      function whenOf(text) {
+        const words = pairs(text);
+        const max = Math.min(words.length, 14);
+        let best = null;
+        for (let n = 2; n <= max; n++) {
+          const head = words.slice(0, n).map(({ bare }) => bare).filter(Boolean).join(" ");
+          const days = head.match(DAYS);
+          let clock = null;
+          let from = days;
+          if (days) clock = head.slice(days[0].length).match(CLOCK);
+          else {
+            const first = head.match(CLOCK);
+            if (first?.index !== 0) continue;
+            from = head.slice(first[0].length).trim().match(DAYS);
+            if (!from || first[0].length + 1 + from[0].length !== head.length) continue;
+            clock = first;
+          }
+          if (!clock || !from) continue;
+          if (days && (clock.index !== 0 || days[0].length + clock[0].length !== head.length)) continue;
+          const time = hourOf(clock);
+          if (time) best = { at: { ...time, days: daysOf(from) }, rest: words.slice(n).map(({ word }) => word).join(" ") };
+        }
+        return best;
+      }
+      var NAMED = /^(?:otto,? )?(?:quando|sempre que|toda vez que|se) eu (?:disser|falar|pedir|digitar|mandar)\s+(?:o |a )?(.+)$/i;
+      var MAKE = /^(?:otto,? )?(?:cri(?:a|e|ar)|faz|fa[çc]a|monta|adiciona|quero)\s+(?:uma?|o|a)?\s*(?:nova? )?(rotina|modo)\s+(?:chamad[oa]\s+|de nome\s+)?(.+)$/i;
+      var REMIND = /^(?:me )?(?:lembr(?:a|e|ar)|avis(?:a|e|ar))(?:[- ]me)?(?: me)?(?: de| que| para| pra)? (.+)$/i;
+      var LIST = /^(?:(?:quais|que|mostra|lista|me mostra|ve|ver)(?: sao)? )?(?:as |todas as )?(?:minhas )?rotinas(?: (?:que )?(?:eu )?(?:tenho|criei|estao ligadas))?$/;
+      var CHANGE = /^(?:(paus(?:a|e|ar)|par(?:a|e|ar)|deslig(?:a|ue|ar)|desativ(?:a|e|ar))|(lig(?:a|ue|ar)|volt(?:a|e|ar)|ativ(?:a|e|ar)|retom(?:a|e|ar)|religa)|(apag(?:a|ue|ar)|exclu(?:i|a|ir)|delet(?:a|e|ar)|remov(?:e|a|er)|tir(?:a|e|ar)|cancel(?:a|e|ar)|esquec(?:e|a|er)))(?: com)? (?:(?:a |as |todas as |minhas? )*rotinas?(?: (?:d[aeo]s? )?(.+))?|o (modo .+))$/;
+      var START = /^(?:(?:lig(?:a|ar|ue)|ativ(?:a|ar|e)|entr(?:a|ar|e) (?:no|em)|coloc(?:a|ar|que) (?:no|em)|bot(?:a|ar) (?:no|em)|po(?:e|r) (?:no|em)|inici(?:a|ar|e)|come[cç](?:a|ar)|rod(?:a|ar|e)|faz|fazer|quero)(?: o| a)? )?(?:rotina )?/;
+      var MODE = /^modo (jogo|jogar|gamer|trabalho|trabalhar|estudo|estudar|cinema|filme|dormir|noturno|reuniao|leitura|soneca)$/;
+      function understandRoutine(text, { routines, known }) {
+        if (!routines) return null;
+        const said = text.normalize("NFC").trim().replace(/[.!?]+$/, "");
+        const bare = flat(said);
+        const words = bare.split(" ");
+        if (words.length > 90) return null;
+        const run = routines.find(({ name }) => name && (bare === flat(name) || bare.replace(START, "") === flat(name)));
+        if (run) return { type: "routine", do: "run", id: run.id };
+        if (LIST.test(bare)) return { type: "routine", do: "list" };
+        const change = bare.match(CHANGE);
+        if (change) {
+          const [, off, on, , which, mode2] = change;
+          return { type: "routine", do: off ? "pause" : on ? "resume" : "remove", which: which ?? mode2 ?? null };
+        }
+        const when = whenOf(said);
+        if (when) {
+          const rest = when.rest.replace(/^[\s,:]+/, "");
+          if (!rest) return null;
+          const about = rest.match(REMIND);
+          if (about && !SHORT.some(([pattern]) => pattern.test(flat(rest)))) return { type: "routine", do: "add", at: when.at, steps: [`diz: ${about[1].trim()}`] };
+          return { type: "routine", do: "add", at: when.at, ...stepsOf(rest, known) };
+        }
+        const reminder = said.match(/^(?:otto,? )?(?:me |(?:cria |coloca |bota )?(?:um )?)?(?:lembr(?:a|e|ar|ete)|avis(?:a|e|ar|o)|alarme|acord(?:a|e|ar))(?:[- ]me)?(?: me)?\s+(.+)$/i)?.[1];
+        if (reminder) {
+          const about = (rest) => rest.replace(/^[\s,:]*(?:de|que|para|pra)\s+/i, "").trim() || "está na hora";
+          const front = whenOf(reminder);
+          if (front) return { type: "routine", do: "add", at: front.at, steps: [`diz: ${about(front.rest)}`] };
+          const all = reminder.split(/\s+/);
+          for (let n = 1; n < all.length - 1; n++) {
+            const back = whenOf(all.slice(n).join(" "));
+            if (back && !back.rest) return { type: "routine", do: "add", at: back.at, steps: [`diz: ${about(all.slice(0, n).join(" "))}`] };
+          }
+        }
+        const make = said.match(MAKE);
+        const named = said.match(NAMED)?.[1] ?? (make && (make[1].toLowerCase() === "modo" ? `modo ${make[2]}` : make[2]));
+        if (named) {
+          const tidy = (name) => name.replace(/["“”',:]/g, "").replace(/\s+(?:que|para|pra|com|e|voc[eê]|vc)$/i, "").trim();
+          const all = named.split(/\s+/);
+          const after = (n2) => all.slice(n2).join(" ").replace(/^(?:voc[eê]|vc|que|para|pra)\s+/i, "");
+          const comma = all.findIndex((word) => /[,:]$/.test(word)) + 1;
+          const cuts = [1, 2, 3, 4, 5].filter((n2) => n2 < all.length && !(n2 === 1 && /^modo$/i.test(all[0])));
+          if (comma > 0 && comma <= 3 && comma < all.length) cuts.unshift(comma);
+          for (const n2 of cuts) {
+            const { steps } = stepsOf(after(n2), known);
+            if (steps) return { type: "routine", do: "add", name: tidy(all.slice(0, n2).join(" ")), steps };
+          }
+          const n = comma > 0 && comma <= 3 ? comma : /^modo /i.test(named) ? 2 : 0;
+          if (n && all.length > n && (make || /^modo /i.test(named))) return { type: "routine", do: "add", name: tidy(all.slice(0, n).join(" ")), ...stepsOf(after(n), known) };
+        }
+        const mode = bare.replace(START, "").match(MODE);
+        return mode ? { type: "routine", do: "missing", name: mode[0] } : null;
+      }
+      var two = (n) => String(n).padStart(2, "0");
+      var hourText = ({ hour, minute }) => minute ? `${hour}h${two(minute)}` : `${hour}h`;
+      function whenText(at) {
+        const key = at.days.join("");
+        const names = at.days.map((day) => NAMES[day]);
+        const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} e ${names.at(-1)}` : names[0];
+        const days = key === "0123456" ? "Todo dia" : key === "12345" ? "De segunda a sexta" : key === "06" ? "Todo fim de semana" : `${at.days[0] % 6 ? "Toda" : "Todo"} ${list}`;
+        return `${days} ${at.hour === 1 || at.hour === 0 ? "à" : "às"} ${hourText(at)}`;
+      }
+      module.exports = { understandRoutine, stepOf, stepsOf, whenOf, whenText, hourText };
+    }
+  });
+
+  // ../src/main/textwords.js
+  var require_textwords = __commonJS({
+    "../src/main/textwords.js"(exports, module) {
+      "use strict";
+      var TONGUES = { ingles: "inglês", espanhol: "espanhol", portugues: "português do Brasil", frances: "francês", italiano: "italiano", alemao: "alemão", japones: "japonês", chines: "chinês", coreano: "coreano", russo: "russo" };
+      var CHOSEN = "(?:(?:o|a) que eu (?:selecionei|marquei|grifei)|(?:o |esse |este |no |do |d?esse )?(?:texto|trecho|paragrafo|pedaco|mensagem|frase)?(?: que)? ?(?:eu )?(?:selecion(?:ad[oa]|ei)|marc(?:ad[oa]|quei)|grif(?:ad[oa]|ei))|a selecao)";
+      var THIS = `(?:${CHOSEN}|isso(?: aqui| ai)?|isto(?: aqui)?|(?:o |esse |este |essa |esta |a |meu |minha )(?:texto|trecho|paragrafo|frase|mensagem|e ?mail)(?: aqui| ai)?)`;
+      var TO = `(?:(?:para|pra|pro|em|no|ao)(?: o)? (${Object.keys(TONGUES).join("|")}))`;
+      var NOW = "(?:(?:por favor|otto|pode|voce pode|me) )*";
+      var TAIL = "(?: (?:por favor|pra mim|para mim|otto|ai|aqui))*";
+      var RULES = [
+        [new RegExp(`^${NOW}(?:corrig(?:e|a|ir)|consert(?:a|e|ar)|arrum(?:a|e|ar)|revis(?:a|e|ar))(?: (?:o portugues|os erros|a gramatica|a ortografia)(?: de| em| d| n)?)? ?(${THIS})${TAIL}$`), () => ({ do: "fix" })],
+        [new RegExp(`^${NOW}tradu(?:z|za|zir)(?: (${THIS}))?(?: ${TO})?${TAIL}$`), ([, , to]) => ({ do: "translate", ...to && { to: TONGUES[to] } })],
+        [
+          new RegExp(`^${NOW}(?:deix(?:a|e|ar)|faz|torn(?:a|e|ar)|reescrev(?:e|a|er)|escrev(?:e|a|er)|coloc(?:a|ar)|muda)(?: (${THIS}))?(?: (?:de (?:um )?(?:jeito|modo)|num tom|em tom|para|pra|fic(?:ar|e)))* ?mais (educad|gentil|formal|profission|serio|informal|descontrai|leve|curt|diret|resumid|enxut|long|complet|detalhad|clar|simples|facil)[a-z]*${TAIL}$`),
+          ([, , how]) => ({ do: /^(?:educad|gentil)/.test(how) ? "polite" : /^(?:formal|profission|serio)/.test(how) ? "formal" : /^(?:informal|descontrai|leve)/.test(how) ? "casual" : /^(?:curt|diret|resumid|enxut)/.test(how) ? "shorter" : /^(?:long|complet|detalhad)/.test(how) ? "longer" : "clearer" })
+        ],
+        [new RegExp(`^${NOW}(?:resum(?:e|a|ir)|faz um resumo d?[eo]?) ?(${CHOSEN})${TAIL}$`), () => ({ do: "summary" })],
+        // "resume isso" é também do arquivo aberto e da conversa
+        [new RegExp(`^${NOW}(?:transform(?:a|e|ar)|faz|coloc(?:a|ar)) (${THIS}) (?:em|numa|em uma) lista${TAIL}$`), () => ({ do: "list" })],
+        [new RegExp(`^${NOW}(?:reescrev(?:e|a|er)|melhor(?:a|e|ar)) (${THIS})${TAIL}$`), () => ({ do: "clearer" })]
+      ];
+      function understandText(flat) {
+        if (flat.length > 120) return null;
+        for (const [pattern, make] of RULES) {
+          const m = flat.match(pattern);
+          if (!m) continue;
+          const wish = make(m);
+          if (wish.do === "translate" && !m[1] && !wish.to) return null;
+          return { type: "text-work", ...wish, surely: new RegExp(CHOSEN).test(m[1] ?? "") };
+        }
+        return null;
+      }
+      var DAY = [[/\b(?:de )?ontem\b/, 1], [/\b(?:de )?anteontem\b/, 2], [/\b(?:de )?hoje\b/, 0], [/\b(?:d?essa|da) semana\b/, "week"]];
+      var OLD = /\b(?:de novo|outra vez|antes disso|antes desse|antes)\b/;
+      var COPIED = /^(?:(?:me )?(?:mostr(?:a|e|ar)|v(?:e|er)|fal(?:a|e)|diz|ach(?:a|e|ar)|procur(?:a|e|ar)|lista|cad(?:e|ê)|qual(?: foi)?|quais(?: foram)?) )?(?:(?:o|a|as|os|aquel[ea]s?|tudo|ess[ea])(?: (?:que|ultimas?|ultimos?|coisas?))* ?)?(link|site|endereco|email|e mail|telefone|numero|texto|coisas?)?(?: ?que)? ?eu (?:tinha |tenho |ja )?copi(?:ei|ado|ava)(.*)$/;
+      var PASTE = /^(?:cola|cole|colar|copia de novo|copie de novo|volta a copiar) (?:de novo )?(?:(o|a|aquel[ea]|ess[ea]) )?(penultim[oa]|antepenultim[oa]|ultim[oa])?(?: (?:que eu copiei|coisa))? ?(link|site|endereco|email|e mail|telefone|numero|texto|mensagem|coisa)?(.*)$/;
+      var KIND = { link: "link", site: "link", email: "email", "e mail": "email", telefone: "phone", numero: "phone" };
+      function understandCopies(flat) {
+        if (/^(?:apag(?:a|ue|ar)|limp(?:a|e|ar)|esquec(?:e|a|er)) (?:(?:tudo |a lista |o historico )?(?:d?o |o )?que eu (?:ja )?copiei|(?:a |o )?(?:lista|historico) (?:de copias|de copiados|da area de transferencia|do que eu copiei))$/.test(flat)) return { type: "copies", do: "clear" };
+        if (/^(?:(?:me )?mostra |abre |ver? )?(?:o |a )?(?:historico|lista) (?:d[ea]s? copi(?:as|ados)|da area de transferencia|do que eu copiei)$/.test(flat)) return { type: "copies", do: "list" };
+        const list = flat.match(COPIED);
+        const paste = list ? null : flat.match(PASTE);
+        if (!list && !paste) return null;
+        let rest = (list ? list[2] : paste[4]) ?? "";
+        const kind = KIND[list ? list[1] : paste[3]] ?? null;
+        let day = null;
+        for (const [pattern, value] of DAY) if (pattern.test(rest)) [day, rest] = [value, rest.replace(pattern, " ")];
+        const before = OLD.test(rest);
+        rest = rest.replace(OLD, " ").replace(/\b(?:que eu copiei|aqui|ai|la|por favor|pra mim|para mim|disso|desse)\b/g, " ").trim();
+        const about = rest.match(/^(?:sobre|com|d[aeo]s?|que tinha|que fala d[aeo]) (.+)$/)?.[1] ?? "";
+        if (rest && !about) return null;
+        if (list) return { type: "copies", do: "list", ...kind && { kind }, ...about && { about }, ...day !== null && { day } };
+        const nth = paste[2]?.startsWith("pen") || before ? 1 : paste[2]?.startsWith("ante") ? 2 : paste[2] ? 0 : null;
+        if (nth === null && !kind && !about && day === null) return null;
+        if (!kind && !paste[1] && nth === null && day === null) return null;
+        return { type: "copies", do: "paste", ...kind && { kind }, ...about && { about }, ...day !== null && { day }, ...nth !== null && { nth } };
+      }
+      module.exports = { understandText, understandCopies };
+    }
+  });
+
+  // ../src/main/carewords.js
+  var require_carewords = __commonJS({
+    "../src/main/carewords.js"(exports, module) {
+      "use strict";
+      var PC = "(?:(?:o |a |meu |minha |esse |este |esta )*(?:pc|computador|maquina|notebook|windows|tudo)(?: aqui)?)";
+      var NOW = "(?: (?:tao|muito|meio|agora|hoje|assim|demais|de novo))*";
+      var RULES = [
+        [new RegExp(`^(?:por ?que|pq|porque)(?: que| e que)? (?:${PC} )?(?:esta|ta|anda|ficou|fica)${NOW} (?:lent[oa]|travando|travad[oa]|pesad[oa]|devagar)(?: ${PC})?${NOW}$|^${PC} (?:esta|ta|anda|ficou)${NOW} (?:lent[oa]|travando|travad[oa]|pesad[oa]|devagar)${NOW}$|^(?:o que|quem|qual programa)(?: que)? (?:esta|ta) (?:pesando|deixando ${PC} lent[oa]|usando (?:muita |mais |tanta )?(?:memoria|cpu|processador)|travando ${PC}|comendo (?:a |minha )?memoria)$`), "slow"],
+        [new RegExp(`^(?:o que|quem)(?: que)? (?:esta|ta) (?:ocupando|enchendo|tomando) (?:espaco|(?:o |meu )?(?:disco|hd|ssd))(?: n?[oa]? ?${PC})?$|^(?:libera|liberar|libere|preciso de|quero) (?:mais )?espaco(?: n[oa] ${PC})?$|^(?:faz uma |fazer uma )?limp(?:a|e|ar|eza)(?: n?d?[eo]?)? ?(?:${PC}|(?:o |meu )?(?:disco|hd|ssd))$|^(?:o |meu )?(?:disco|hd|ssd) (?:esta|ta) (?:cheio|lotado)$`), "space"],
+        [/^(?:apag(?:a|ue|ar)|limp(?:a|e|ar)) (?:os )?(?:arquivos )?temporarios$/, "temp"],
+        [/^(?:esvazi(?:a|e|ar)|limp(?:a|e|ar)) a lixeira$/, "bin"],
+        [/^(?:(?:quanto (?:tem |resta )?de|como (?:esta|ta) a|qual (?:e )?a|ve a|quanta|quanto (?:tem |resta )?de|me fala a) )?(?:carga|bateria) (?:(?:d|n)[oae]s? )?(?:meus? |minhas? )?(?:mouse|fones?|headset|teclado|controle|aparelhos|airpods|caixinha)(?: (?:e|d[oa]) (?:d?[oa] )?(?:mouse|fone|headset|teclado|controle))*(?: tem)?$/, "batteries"]
+      ];
+      function understandCare(flat) {
+        const found = RULES.find(([pattern]) => pattern.test(flat));
+        return found ? { type: "care", do: found[1] } : null;
+      }
+      module.exports = { understandCare };
+    }
+  });
+
+  // ../src/main/calendarwords.js
+  var require_calendarwords = __commonJS({
+    "../src/main/calendarwords.js"(exports, module) {
+      "use strict";
+      var WHEN = "(?: (?:para |pra |de |d?ess[ae] |n?ess[ae] |na |no |da |do )?(hoje|amanha|depois de amanha|semana|segunda|terca|quarta|quinta|sexta|sabado|domingo)(?:[- ]feira)?)";
+      var THING = "(?:compromissos?|eventos?|reuni(?:ao|oes)|agenda)";
+      var RULES = [
+        new RegExp(`^(?:me )?(?:mostra |fala |diz |ve |abre |como (?:esta|ta) |qual (?:e )?|quais (?:sao )?)?(?:a |o |os |as )?(?:(?:minha|meus|minhas|meu) )?${THING}${WHEN}?$`),
+        new RegExp(`^(?:o que|que)(?: e)?(?: que)? (?:eu )?(?:tenho|tem)(?: (?:marcado|na agenda|na minha agenda|para fazer|pra fazer))*${WHEN}(?: na agenda)?$`),
+        new RegExp(`^(?:eu )?tenho (?:alguma coisa|algo|algum compromisso|alguma reuniao|compromisso|reuniao)(?: (?:marcad[oa]|na agenda))*${WHEN}?$`),
+        new RegExp(`^(?:o que|que)(?: que)? (?:eu )?(?:tenho|tem) (?:marcado|na agenda|na minha agenda)${WHEN}?$`)
+      ];
+      var NEXT = new RegExp(`^(?:qual (?:e |vai ser )?|quando (?:e |vai ser )?|que horas (?:e |vai ser )?|a que horas (?:e )?)(?:o |a )?(?:meu |minha )?(?:proxim[oa] )(?:compromisso|evento|reuniao)$|^(?:que horas|quando) (?:e|vai ser) (?:a )?minha reuniao$|^(?:meu |minha )?proxim[oa] (?:compromisso|evento|reuniao)$`);
+      var DAYS = { hoje: 0, amanha: 1, "depois de amanha": 2, semana: "week" };
+      function understandAgenda(flat) {
+        if (NEXT.test(flat)) return { type: "agenda", do: "next" };
+        for (const rule of RULES) {
+          const m = flat.match(rule);
+          if (m) return { type: "agenda", do: "list", day: DAYS[m[1]] ?? m[1] ?? 0 };
+        }
+        return null;
+      }
+      module.exports = { understandAgenda };
+    }
+  });
+
+  // ../src/main/footballwords.js
+  var require_footballwords = __commonJS({
+    "../src/main/footballwords.js"(exports, module) {
+      "use strict";
+      var { plain } = require_parser();
+      var flat = (text) => plain(String(text)).replace(/[^a-z0-9]+/g, " ").trim();
+      var TEAMS = {
+        corinthians: ["Corinthians"],
+        flamengo: ["Flamengo"],
+        palmeiras: ["Palmeiras"],
+        "sao paulo": ["Sao Paulo", "São Paulo"],
+        santos: ["Santos"],
+        vasco: ["Vasco DA Gama", "Vasco"],
+        fluminense: ["Fluminense"],
+        botafogo: ["Botafogo"],
+        cruzeiro: ["Cruzeiro"],
+        atletico: ["Atletico-MG", "Atletico Mineiro", "Atlético Mineiro"],
+        athletico: ["Atletico Paranaense", "Athletico Paranaense"],
+        gremio: ["Gremio", "Grêmio"],
+        internacional: ["Internacional"],
+        bahia: ["Bahia"],
+        vitoria: ["Vitoria", "Vitória"],
+        fortaleza: ["Fortaleza EC", "Fortaleza"],
+        ceara: ["Ceara", "Ceará"],
+        sport: ["Sport Recife", "Sport"],
+        goias: ["Goias", "Goiás"],
+        coritiba: ["Coritiba"],
+        bragantino: ["RB Bragantino", "Bragantino"],
+        brasil: ["Brazil", "Brasil"]
+      };
+      var ALSO = { timao: "corinthians", coringao: "corinthians", mengao: "flamengo", verdao: "palmeiras", galo: "atletico", "atletico mineiro": "atletico", "atletico mg": "atletico", "athletico paranaense": "athletico", "atletico paranaense": "athletico", inter: "internacional", "vasco da gama": "vasco", "red bull bragantino": "bragantino", selecao: "brasil", "selecao brasileira": "brasil" };
+      var KNOWN = `(?:${[...Object.keys(ALSO), ...Object.keys(TEAMS)].sort((a, b) => b.length - a.length).join("|")})`;
+      var teamKey = (said) => ALSO[flat(said)] ?? flat(said);
+      var NICE = { "sao paulo": "São Paulo", "vasco da gama": "Vasco", "atletico mg": "Atlético-MG", "atletico mineiro": "Atlético-MG", "atletico paranaense": "Athletico-PR", "athletico paranaense": "Athletico-PR", gremio: "Grêmio", vitoria: "Vitória", "fortaleza ec": "Fortaleza", ceara: "Ceará", "sport recife": "Sport", goias: "Goiás", "rb bragantino": "Bragantino", brazil: "Brasil" };
+      var nice = (name) => NICE[flat(name)] ?? name;
+      var BASE = [
+        ["Brasileirão", "brasileirao|campeonato brasileiro|serie a", /^(?:serie a|brasileirao.*)$/, "BR"],
+        ["Copa do Brasil", "copa do brasil", /^copa do brasil$/, "BR"],
+        ["Libertadores", "libertadores", /\blibertadores$/],
+        ["Sul-Americana", "sul americana|sulamericana", /\bsud ?americana$/],
+        ["Copa do Mundo", "copa do mundo", /^(?:fifa )?world cup$/],
+        ["Mundial de Clubes", "mundial(?: de clubes)?", /\b(?:club world cup|intercontinental cup)$/],
+        ["Eliminatórias", "eliminatorias", /^(?:fifa )?world cup.* qualif/],
+        ["Série B", "serie b", /^serie b$/, "BR"],
+        ["Paulistão", "paulistao|(?:campeonato )?paulista", /^(?:campeonato )?paulista(?: (?:serie )?a ?1)?$/, "BR"],
+        ["Carioca", "cariocao|(?:campeonato )?carioca", /^(?:campeonato )?carioca(?: (?:serie )?(?:a|a ?1|1))?$/, "BR"],
+        ["Mineiro", "(?:campeonato )?mineiro", /^(?:campeonato )?mineiro(?: (?:serie )?(?:a|a ?1|1))?$/, "BR"],
+        ["Gaúcho", "gauchao|(?:campeonato )?gaucho", /^(?:campeonato )?gaucho(?: (?:serie )?(?:a|a ?1|1))?$/, "BR"],
+        ["Copa do Nordeste", "copa do nordeste", /^copa do nordeste$/, "BR"],
+        ["Champions", "champions(?: league)?|liga dos campeoes", /^(?:uefa )?champions league$/],
+        ["Premier League", "premier league|(?:campeonato )?ingles", /^premier league$/, "GB"],
+        ["Campeonato Espanhol", "la liga|laliga|(?:campeonato )?espanhol", /^(?:la ?liga|primera division)$/, "ES"],
+        ["Campeonato Italiano", "(?:campeonato )?italiano", /^serie a$/, "IT"],
+        ["Campeonato Alemão", "bundesliga|(?:campeonato )?alemao", /^bundesliga(?: 1)?$/, "DE"],
+        ["Campeonato Francês", "ligue 1|(?:campeonato )?frances", /^ligue 1$/, "FR"],
+        ["Liga Europa", "liga europa|europa league", /^(?:uefa )?europa league$/],
+        ["Campeonato Português", "(?:campeonato )?portugues", /^(?:primeira liga|liga portugal)$/, "PT"],
+        ["Campeonato Argentino", "(?:campeonato )?argentino", /^(?:liga profesional.*|primera division)$/, "AR"]
+      ];
+      var LEAGUES = BASE.map(([label, said, name, country], rank) => ({ label, rank, said: new RegExp(`^(?:${said})$`), name, country }));
+      var sameLand = (code, land) => land === "GB" ? /^(?:GB|EN)/i.test(code) : code.toUpperCase() === land;
+      var leagueSaid = (said) => LEAGUES.find((league) => league.said.test(said)) ?? null;
+      var leagueOf = ({ league, code }) => LEAGUES.find(({ name, country }) => name.test(flat(league)) && (!country || sameLand(code, country))) ?? null;
+      var DAY = / (?:(?:de|para|pra) )?(hoje|agora|amanha|ontem|do dia)\b/;
+      var OF = "(?: d[oea]s? (?<who>[a-z0-9 ]{3,30}))?";
+      var IS = "(?:e|esta|ta|vai ser|foi|sera)";
+      var rule = (what, ...texts) => texts.map((text) => [what, new RegExp(`^${text}$`)]);
+      var RULES = [
+        ...rule("stop", "(?:para|pare|parar|pode parar|deixa) de (?:acompanhar|seguir|mostrar) (?:o |esse |este )?(?:jogo|placar)(?: .{3,30})?", "(?:tira|tire|esconde|some com) (?:o |esse )?placar(?: da (?:ilha|tela))?"),
+        ...rule(
+          "follow",
+          `(?:acompanha|acompanhe|acompanhar|segue|siga|seguir)(?: ai)? (?:o |esse )?(?:jogo|placar)(?: do jogo)?${OF}`,
+          `fica de olho no (?:jogo|placar)${OF}`,
+          `(?:mostra|coloca|bota|poe|deixa) (?:o )?(?:jogo|placar)(?: do jogo)?${OF} (?:na (?:ilha|tela)|ai)`
+        ),
+        ...rule("team", `(?:o )?meu time (?:e|eh) (?:o |a )?(?<who>${KNOWN})`, `(?:eu )?(?:torco|sou torcedor|sou torcedora) (?:para o|para a|para|pro|pra|pelo|pela|do|da) (?<who>${KNOWN})`),
+        ...rule(
+          "last",
+          `(?:quanto|como) (?:foi|ficou|terminou|acabou) (?:o )?(?:ultimo )?jogo${OF}`,
+          `quem ganhou o (?:ultimo )?jogo${OF}`,
+          `(?:qual (?:foi|e) )?(?:o )?resultado (?:do (?:ultimo )?jogo${OF}|d[oe] (?<team>${KNOWN}))`,
+          `(?:quanto|como) foi (?:o |a )?(?<self>${KNOWN})`,
+          `(?:o |a )?(?<self>${KNOWN}|meu time) (?:ganhou|perdeu|empatou)`
+        ),
+        ...rule(
+          "next",
+          `(?:a que horas|que horas|que hora|quando|que dia) (?:${IS}|comeca|tem) (?:o )?(?:proximo )?jogo${OF}`,
+          `(?:qual (?:e )?)?(?:o )?proximo jogo${OF}`,
+          `(?:a que horas|que horas|quando|que dia|contra quem) (?:o |a )?(?:joga (?:o |a )?)?(?<who>${KNOWN}|meu time)(?: joga)?`,
+          `(?:o |a )?(?<who>${KNOWN}|meu time) joga(?: (?:quando|que horas|que dia|contra quem))?`,
+          `(?:tem|vai ter) jogo d[oea] (?<who>[a-z0-9 ]{3,30})`
+        ),
+        ...rule("list", "(?:o )?placar (?:de|dos|em) (?:todos )?(?:os )?(?:jogos|campeonatos)", "quem joga"),
+        ...rule(
+          "score",
+          `(?:quanto|como) (?:esta|ta|anda) (?:o )?(?:jogo|placar)(?: do jogo)?${OF}`,
+          `quem (?:esta|ta) ganhando(?: o jogo${OF})?`,
+          `(?:quanto|como) (?:esta|ta) (?:o |a )?(?<who>${KNOWN})`,
+          `(?:qual (?:e )?)?(?:o )?placar(?: do jogo)?${OF}`,
+          `(?:o )?jogo d[oea] (?<who>${KNOWN}|meu time)`
+        ),
+        ...rule(
+          "list",
+          `(?:quais (?:sao |foram |os )*|que |tem )?(?:os |algum )?jogos(?: de futebol)?(?: que)?(?: tem| (?:estao |esta )?(?<live>ao vivo|rolando|passando))?(?: d[oea]s? (?<who>[a-z0-9 ]{3,30}))?`,
+          `tem (?:algum )?jogo(?: de futebol)?`,
+          `(?:quais (?:sao |foram |os )*)?(?:os )?(?:placares|resultados)(?: (?:dos jogos|de futebol|da rodada))?${OF}`
+        )
+      ];
+      var SHOW = /^(?:me )?(?:mostra|mostre|fala|fale|diz|diga|ve|veja|quero ver)(?: ai)? (?=(?:os?|as?|quais|quanto|quem|jogos?|placar(?:es)?|resultados?|proximo) )/;
+      var OTHER = /\b(?:sena|quina|loto\w*|bicho|exame|prova|federal|enem|loteria|steam|xbox|playstation|ps[2-5]|switch|celular|computador|pc|tabuleiro|cartas|videogame|nba|volei|basquete)\b/;
+      var DAYS = { hoje: 0, agora: 0, "do dia": 0, amanha: 1, ontem: -1 };
+      function understandFootball(said) {
+        if (OTHER.test(said)) return null;
+        const when = said.match(DAY)?.[1];
+        const day = when && DAYS[when];
+        const whole = said.replace(DAY, "");
+        const text = whole.replace(SHOW, "");
+        for (const [what, rule2] of RULES) {
+          const m = whole.match(rule2) ?? text.match(rule2);
+          if (!m) continue;
+          const { who: name, team, self, live } = m.groups ?? {};
+          const who = [name ?? team ?? self].find((w) => w && !/^(?:meu time|futebol|rodada|dia|todos.*)$/.test(w)) ?? null;
+          const league = who && leagueSaid(who);
+          const wish = { type: "football", do: what, ...day !== void 0 && { day } };
+          if (["stop", "team"].includes(what)) return { ...wish, ...who && { team: who } };
+          if (league) return { ...wish, do: "list", league: league.label, ...what === "score" && { live: true } };
+          if (what !== "list") return { ...wish, ...who && { team: who } };
+          if (who) return { ...wish, do: "score", team: who };
+          if (!live && day === void 0 && !/futebol|rodada|placar/.test(text)) return null;
+          return { ...wish, ...live && { live: true } };
+        }
+        return null;
+      }
+      module.exports = { understandFootball, leagueOf, leagueSaid, LEAGUES, TEAMS, teamKey, nice, flat };
+    }
+  });
+
+  // ../src/main/cswords.js
+  var require_cswords = __commonJS({
+    "../src/main/cswords.js"(exports, module) {
+      "use strict";
+      var GAME = /(?: ?\b(?:no|de|do|em|pelo|jogando) )?\b(?:cs ?2|cs ?go|cs dois|cs|counter ?strike(?: ?2| go)?)\b/;
+      var CLUBS = ["furia", "mibr", "pain(?: gaming)?", "fluxo", "imperial", "red canids", "oddik", "sharks", "gamer ?legion", "vitality", "na ?vi", "natus vincere", "faze(?: clan)?", "g2(?: esports)?", "team spirit", "mouz", "team falcons", "team liquid", "astralis", "heroic", "the mongolz", "mongolz", "virtus ?pro", "ninjas in pyjamas", "eternal fire", "fnatic", "aurora gaming", "3dmax", "cloud ?9", "complexity"];
+      var KNOWN = `(?:${CLUBS.join("|")})`;
+      var DAY = / (?:(?:de|para|pra) )?(hoje|agora|amanha|ontem|do dia)\b/;
+      var DAYS = { hoje: 0, agora: 0, "do dia": 0, amanha: 1, ontem: -1 };
+      var SHOW = /^(?:me )?(?:mostra|mostre|fala|fale|diz|diga|ve|veja|quero ver)(?: ai)? (?=(?:os?|as?|quais|quanto|como|quem|quantas|minhas?|jogos?|placar(?:es)?|resultados?|proximo) )/;
+      var MINE = [
+        ["off", /^(?:para|pare|parar|pode parar|deixa) de (?:acompanhar|seguir|mostrar) (?:as )?minhas? partidas?$/],
+        ["on", /^(?:acompanha|acompanhe|acompanhar|segue|siga|mostra)(?: as)? minhas? partidas?(?: na ilha)?$/],
+        ["last", /^(?:como|quanto) (?:foi|ficou|terminou) (?:a )?(?:minha )?ultima(?: partida)?$|^(?:a )?minha ultima partida$|^(?:eu )?ganhei(?: a ultima)?(?: partida)?$/],
+        ["week", /^(?:como|quanto) (?:que )?(?:eu )?(?:fui|joguei|to indo|estou indo) (?:essa|nessa|nesta|esta|na) semana$|^minhas partidas (?:da|dessa|desta) semana$/],
+        ["how", /^(?:como|quanto) (?:que )?(?:eu )?(?:fui|joguei|to indo|estou indo|tou indo|to|estou)$|^(?:qual (?:e |foi )?)?(?:o )?meu (?:kd|k d|desempenho|placar|resultado)$|^(?:as )?minhas partidas$|^quant[ao]s (?:partidas|kills|abates|mortes) (?:eu )?(?:fiz|joguei|matei|tive|ganhei)$|^quantos (?:eu )?matei$/]
+      ];
+      var who = (known) => known ? KNOWN : "[a-z0-9 ]{2,30}";
+      var rules = (known) => {
+        const W = `(?<who>${who(known)})`;
+        const OF = known ? ` d[aeo] ${W}` : `(?: d[aeo]s? ${W})?`;
+        const JOGO = "(?:jogo|partida)";
+        return [
+          ["unfollow", [`(?:para|pare|parar|pode parar|deixa) de (?:seguir|acompanhar) (?:o time d[aeo] |o jogo d[aeo] |[ao] )?${W}`]],
+          ["add", [`(?:segue|siga|seguir|quero (?:seguir|acompanhar)|acompanha|acompanhe) (?:o time d[aeo] |[ao] )?(?!(?:o |a )?(?:jogo|partida|placar)\\b)${W}`, `(?:eu )?torco (?:para|pra|pro|pela|pelo) (?:[ao] )?${W}`]],
+          ["follow", [`(?:acompanha|acompanhe|acompanhar|segue|siga|seguir|fica de olho n[oa]) (?:[oa] )?(?:${JOGO}|placar)${OF}(?: na ilha)?`, `(?:mostra|coloca|bota|poe) (?:[oa] )?(?:${JOGO}|placar)${OF} (?:na (?:ilha|tela)|ai)`]],
+          ["last", [`(?:quanto|como) (?:foi|ficou|terminou|acabou) (?:[oa] )?(?:ultim[oa] )?${JOGO}${OF}`, `(?:qual (?:foi |e )?)?(?:o )?resultado (?:d[oa] (?:ultim[oa] )?${JOGO}${OF}|d[aeo] ${W.replace("who", "team")})`, `(?:[ao] )?${W} (?:ganhou|perdeu)`, `(?:quanto|como) foi (?:[ao] )?${W}`]],
+          ["next", [`(?:a que horas|que horas|que hora|quando|que dia) (?:e|vai ser|sera|comeca|tem) (?:[oa] )?(?:proxim[oa] )?${JOGO}${OF}`, `(?:qual (?:e )?)?(?:[oa] )?proxim[oa] ${JOGO}${OF}`, `(?:a que horas|que horas|quando|que dia|contra quem) (?:[ao] )?(?:joga (?:[ao] )?)?${W}(?: joga)?`, `(?:[ao] )?${W} joga(?: (?:quando|que horas|que dia|contra quem))?`, `(?:tem|vai ter) ${JOGO} d[aeo] ${W}`]],
+          ["score", [`(?:quanto|como) (?:esta|ta|anda) (?:[oa] )?(?:${JOGO}|placar)${OF}`, `quem (?:esta|ta) ganhando(?: [oa] ${JOGO}${OF})?`, `(?:quanto|como) (?:esta|ta) (?:[ao] )?${W}`, `(?:qual (?:e )?)?(?:o )?placar${OF}`, `(?:[oa] )?${JOGO} d[aeo] ${W}`]],
+          ...known ? [] : [["list", ["(?:quais (?:sao |foram |os |as )*|que |tem )?(?:os |as |algum |alguma )?(?:jogos?|partidas?|campeonatos?|placares|resultados?)(?: profissiona(?:l|is))?(?: que)?(?: tem)?(?: (?:estao |esta )?(?<live>ao vivo|rolando|passando))?", "quem joga"]]]
+        ].map(([what, texts]) => [what, texts.map((text) => new RegExp(`^${text}$`))]);
+      };
+      var RULES = { named: rules(false), bare: rules(true) };
+      function understandCs(said) {
+        const named = GAME.test(said);
+        const phrase = named ? said.replace(GAME, "").replace(/\s+/g, " ").trim() : said;
+        if (!phrase) return null;
+        const when = ` ${phrase}`.match(DAY)?.[1];
+        const day = when && DAYS[when];
+        const whole = ` ${phrase}`.replace(DAY, "").trim();
+        const text = whole.replace(SHOW, "");
+        if (named) {
+          for (const [what, rule] of MINE) if (rule.test(whole) || rule.test(text)) return { type: "cs-mine", do: what, ...day !== void 0 && { day } };
+        }
+        for (const [what, list] of named ? RULES.named : RULES.bare)
+          for (const rule of list) {
+            const m = whole.match(rule) ?? text.match(rule);
+            if (!m) continue;
+            const { who: one, team, live } = m.groups ?? {};
+            const club = one ?? team ?? null;
+            if (club && /^(?:meu time|minha|jogos?|partidas?|dia|todos?|todas?)$/.test(club)) continue;
+            if (["add", "unfollow"].includes(what) && !club) continue;
+            return { type: "cs-team", do: what, ...day !== void 0 && { day }, ...club && { team: club }, ...live && { live: true } };
+          }
+        return null;
+      }
+      module.exports = { understandCs };
+    }
+  });
+
   // ../src/main/providers.js
   var require_providers = __commonJS({
     "../src/main/providers.js"(exports, module) {
@@ -9143,6 +9979,12 @@ ${said.otto}` : said.otto, at, by };
       var { looseTab } = require_reader_asks();
       var { understandApps, answerApps, answerFirst, pasted, placed } = require_asks();
       var { understandMemory, answerMemory } = require_memorytalk();
+      var { understandRoutine } = require_routinewords();
+      var { understandText, understandCopies } = require_textwords();
+      var { understandCare } = require_carewords();
+      var { understandAgenda } = require_calendarwords();
+      var { understandFootball } = require_footballwords();
+      var { understandCs } = require_cswords();
       var { understandTalks, talkNamed } = require_talks();
       var CREATURES = require_table();
       var { COLORS } = require_colors();
@@ -9901,6 +10743,24 @@ ${said.otto}` : said.otto, at, by };
         return Math.round(/^l/.test(unit) ? amountOf(n) * 1e3 + (half ? 500 : more ? amountOf(more) : 0) : amountOf(n));
       }
       var HABITS = [
+        // --- o dia ---
+        [closed(`(?:(?:me )?(?:da|de|dar|faz|conta|${SHOW}) )?(?:o )?resumo d[eo](?: meu)? (?:dia|hoje)|(?:como (?:vai ser|esta|ta|fica)|o que tem(?: n[oa])?) (?:o )?meu dia(?: hoje)?`), () => ({ type: "brief" })],
+        // --- ditado ---
+        [
+          closed(
+            `(?:modo|${TURN_ON}|comec(?:a|e|ar)|abr(?:e|a|ir)|quero|vou|inici(?:a|ar))(?: (?:o|a|um|modo|fazer|usar|para|pra))* (?:ditado|ditar)(?: (?:um|o|uma) texto)?|ditado`,
+            `(?:escrev(?:e|a|er)|digit(?:a|e|ar))(?: (?:ai|aqui|tudo|para mim|pra mim))* (?:o )?(?:que|q) eu (?:falar|disser|for falando|for dizendo|ditar|to falando|estou falando)`
+          ),
+          () => ({ type: "dictate" })
+        ],
+        // --- atualizar o próprio Otto ---
+        [
+          closed(
+            `(?:(?:${ar("atualiz")}|${ar("atualiz")}[- ]?se|se ${ar("atualiz")}|te ${ar("atualiz")})(?: (?:o|a|voce|vc|voce mesmo|sozinho|para|pra|versao|mais|nova|nov[ao]|ultima))*(?: otto)?)`,
+            `(?:tem|ha|saiu|baix(?:a|e|ar)|instal(?:a|e|ar)|procur(?:a|e|ar)|${ar("busc|verific")}|quero|cheg(?:a|ou))(?: (?:se|tem|alguma|uma|a|as|nova|por))* (?:atualizac(?:ao|oes)|versao (?:mais )?nova|nova versao|novidades? do otto)(?: (?:sua|do otto|nova|para voce|pra voce))*`
+          ),
+          ({ text }) => ({ type: "update", only: /^ *(?:tem|ha|saiu|verific|cheg)/.test(text) })
+        ],
         // --- foco ---
         [
           closed(
@@ -10011,7 +10871,18 @@ ${said.otto}` : said.otto, at, by };
         return say ? flat.replace(new RegExp(`\\b(?:${say.replace(/ \?/g, " *")})(?![a-z])`, "g"), " ") : flat;
       }
       var named = (name) => AIS.find((one) => new RegExp(`^(?:${one.say.replace(/ \?/g, " *")})$`).test(name));
+      var CLAUDE = "(?:c|k)l(?:aud[ei]?|ou?d[ei]?)";
       var WHO = [
+        // "fala com o Claude", "usa o Claude do meu plano": a conversa com ele, pelo plano da pessoa (plan.js)
+        [
+          closed(
+            `(?:(?:quero|queria|vou|deixa eu|posso|da para|me deixa|abre|abrir) )?(?:fal(?:a|e|ar|o)|convers(?:a|e|ar|o)|bat(?:e|er) (?:um )?papo)(?: (?:com|pro|para|pra))? (?:o )?(?<name>${CLAUDE})(?: (?:agora|aqui|aqui dentro|do meu plano|pelo meu plano))*`,
+            `(?:${USING}|quero|cham(?:a|e|ar)|abr(?:e|a|ir)|me passa)(?: (?:o|a|com|para|pra|pro|usar))* (?<name2>${CLAUDE}) (?:d[oe]|pelo|no|com o) (?:meu )?(?:plano|max|assinatura)(?: (?:max|pro))?`,
+            `(?:me )?pass(?:a|e|ar) (?:para|pra|pro) (?:o )?(?<name3>${CLAUDE}) (?:do|pelo) (?:meu )?plano`
+          ),
+          () => ({ type: "ai", action: "plan" })
+        ],
+        [closed(`(?:volt(?:a|e|ar)|quero)(?: (?:a |para|pra|pro|ao|com|o|falar|conversar|ser|de|novo))* otto|(?:sai|sair|saia) (?:do|da conversa com o) (?:${CLAUDE})|(?:par(?:a|e|ar)|chega) de (?:falar|conversar) com (?:o )?(?:${CLAUDE})|(?:tchau|obrigad[oa]) (?:${CLAUDE})`), () => ({ type: "ai", action: "plan-off" })],
         // "nunca use o pago", "não gasta meu crédito", "usa só o que é grátis"
         [
           closed(
@@ -10282,6 +11153,13 @@ ${said.otto}` : said.otto, at, by };
       function understand(text, options = {}) {
         const message = options.voice || dictates(text) ? null : pasted(text);
         if (message) return message;
+        const routine = options.routines && understandRoutine(text, { routines: options.routines, known: (phrase) => understandRest(phrase, options) });
+        if (routine) return routine;
+        const flat = options.tools && flatten(clean(text)).replace(/\s+/g, " ").trim().replace(/^(?:(?:ei|oi|o) )?otto |^por favor | por favor$/g, "");
+        const own = flat && (understandCare(flat) ?? understandAgenda(flat) ?? understandCopies(flat) ?? (options.reading ? null : understandText(flat)));
+        if (own) return own;
+        const game = flat && (understandCs(flat) ?? understandFootball(flat));
+        if (game) return { ...game, search: { ...search(squeeze(clean(text))), live: "football" } };
         return understandMemory(text, { ...options, known: (phrase) => understandRest(phrase, options) }) ?? understandRest(text, options);
       }
       function understandRest(text, options) {
@@ -10646,6 +11524,7 @@ ${said.otto}` : said.otto, at, by };
   var require_brain = __commonJS({
     "../src/main/brain.js"(exports, module) {
       "use strict";
+      var { findLink } = require_calendar();
       var { understand, answer, confirms, withoutAi } = require_requests();
       var { aboutMoney } = require_moneytalk();
       var { looksLikeKey } = require_key();
@@ -10861,6 +11740,7 @@ ${said.otto}` : said.otto, at, by };
         }, doubtful = false, pasted } = {}) {
           let wanted = String(text).trim().slice(0, 8e3);
           if (looksLikeKey(wanted)) return { ok: false, code: "key-in-chat", message: "Isso é uma chave. Ela vai nos ajustes, não na conversa." };
+          if (this.skills.agenda && findLink(wanted)) return this.skills.agenda.connect(wanted).then((done) => this.show(done), (err) => ({ ok: false, message: err.message }));
           const asked = this.asked(spoken);
           const hidden = Boolean(asked) && spoken && this.hidden(asked);
           let heard = this.rest?.text === wanted ? this.rest.heard : { doubtful, pasted };
@@ -10952,7 +11832,7 @@ ${said.otto}` : said.otto, at, by };
         }
         // Deixou usar a paga: um resumo de mensagens, ou das notificações, quem refaz é quem as tem. O resto é com a conversa, e aqui dá null.
         redo(wish, options) {
-          const own = wish?.type === "message-read" && BY_AI.has(wish.which) || wish?.type === "toasts" && wish.do === "summary";
+          const own = wish?.type === "message-read" && BY_AI.has(wish.which) || wish?.type === "toasts" && wish.do === "summary" || wish?.type === "text-work";
           return own ? this.skills.run(wish, options) : null;
         }
         // A IA deixou uma mensagem pronta: agora que ela terminou de falar, o cartão pergunta se pode mandar.
@@ -11198,10 +12078,18 @@ ${said.otto}` : said.otto, at, by };
          * @param weather  a previsão do tempo (weather.js)
          * @param messages  o WhatsApp (messenger.js)
          * @param toasts  as notificações dos outros programas (toasts.js)
+         * @param routines  as rotinas (routines.js); sem elas, a frase é assunto para a IA
+         * @param brief  o resumo do dia (brief.js)
+         * @param agenda  a agenda da pessoa (calendar.js)
+         * @param football  os placares (football.js); sem a chave deles, a busca responde
+         * @param cs        CS2: { mine, teams, stop() } (csmine.js e csteams.js)
+         * @param copies, texts, care  o que a pessoa copiou, o texto selecionado e o cuidado com o PC (copies.js, textwork.js, care.js)
+         * @param dictate  () começa o ditado (dictation.js)
+         * @param updates  a versão nova do próprio Otto (updates.js)
          * @param access  a chave "Acesso total ao meu PC": full diz se está ligada, e off() desliga. Ligar é só no clique dela
          */
-        constructor({ bridge, timers, notes, apps, pc, focus, water, lyrics, creature = { kind: null }, coat = null, models, wallet = null, memory = null, talks = null, reader = null, weather, messages, toasts, access = null, listening = () => false, now = Date.now, random = Math.random }) {
-          Object.assign(this, { bridge, timers, notes, apps, pc, focus, water, lyrics, creature, coat, models, wallet, memory, talks, reader, weather, messages, toasts, access, listening, now, random });
+        constructor({ bridge, timers, notes, apps, pc, focus, water, lyrics, creature = { kind: null }, coat = null, models, wallet = null, memory = null, talks = null, reader = null, weather, messages, toasts, access = null, updates = null, dictate = null, routines = null, brief = null, copies = null, texts = null, care = null, agenda = null, football = null, cs = null, listening = () => false, now = Date.now, random = Math.random }) {
+          Object.assign(this, { bridge, timers, notes, apps, pc, focus, water, lyrics, creature, coat, models, wallet, memory, talks, reader, weather, messages, toasts, access, updates, dictate, routines, brief, copies, texts, care, agenda, football, cs, listening, now, random });
           this.jokes = 0;
           this.opening = null;
           this.myapps = null;
@@ -11234,8 +12122,26 @@ ${said.otto}` : said.otto, at, by };
             toasts: (w, options) => this.toasts?.plan(w, options) ?? null,
             "full-access": (w) => this.fullAccess(w),
             status: (w) => this.status(w),
+            dictate: () => this.dictate ? (this.dictate(), { say: "", title: "Pode ditar.", quiet: true }) : { say: "Aqui eu não consigo escrever nos outros programas." },
+            routine: (w, options) => this.routines?.plan(w, options) ?? null,
+            brief: () => this.brief?.ask() ?? null,
+            agenda: (w) => this.agenda?.plan(w) ?? null,
+            football: async (w) => {
+              if (w.do === "stop" && this.cs?.stop()) return { say: "Parei de acompanhar o jogo." };
+              if (w.team && this.cs?.teams.on && this.cs.teams.knows(w.team)) return this.does["cs-team"](w);
+              return await this.football?.plan(w) ?? (w.search ? this.search(w.search) : null);
+            },
+            "cs-mine": (w) => this.cs?.mine?.plan(w) ?? { say: "Isso só funciona no Windows." },
+            "cs-team": async (w) => await this.cs?.teams.plan(w) ?? (w.search ? this.search(w.search) : null),
+            copies: (w, options) => this.copies?.plan(w, { ...options, paste: (text) => this.texts?.paste(text) ?? false }) ?? null,
+            "text-work": (w, options) => this.texts?.run(w, options) ?? null,
+            "text-copy": async ({ text }) => (await this.copies?.put(text), { say: "Copiei.", quiet: true }),
+            care: (w, options) => this.care?.plan(w, options) ?? null,
+            "care-reveal": async ({ file }) => (await this.pc.reveal(file), { say: "Está na pasta.", quiet: true }),
+            update: (w) => this.update(w),
             screenshot: () => this.print(),
             lock: () => this.lock(),
+            power: (w, options) => this.power(w, options),
             "show-desktop": () => this.desktop(),
             calc: (w) => this.sum(w),
             chance: (w) => this.chance(w),
@@ -11449,7 +12355,7 @@ ${said.otto}` : said.otto, at, by };
         /** O que está ligado agora, para quem interpreta a frase (ver HABITS em requests.js). */
         habits() {
           const focus = this.focus?.view();
-          return { focus: focus && (focus.paused ? "paused" : "running"), playing: Boolean(this.bridge.state.media?.playing), water: Boolean(this.water?.view().on), weather: this.weather?.recent ?? null, inbox: Boolean(this.messages?.reading), pilot: Boolean(this.access?.ready), chats: this.messages?.linked ? { front: Boolean(this.messages.inSight()) } : null, fresh: this.wallet?.fresh() ?? null, noted: Boolean(this.wallet?.noted), contas: this.wallet?.names?.() ?? null, ...this.memory?.habits(this.wallet?.last?.at), ...this.talks?.habits(), due: this.timers?.items?.map(({ label }) => label), ...this.myapps?.habits(), toasts: this.toasts?.habits() ?? null };
+          return { tools: Boolean(this.care), routines: this.routines?.list() ?? null, focus: focus && (focus.paused ? "paused" : "running"), playing: Boolean(this.bridge.state.media?.playing), water: Boolean(this.water?.view().on), weather: this.weather?.recent ?? null, inbox: Boolean(this.messages?.reading), pilot: Boolean(this.access?.ready), chats: this.messages?.linked ? { front: Boolean(this.messages.inSight()) } : null, fresh: this.wallet?.fresh() ?? null, noted: Boolean(this.wallet?.noted), contas: this.wallet?.names?.() ?? null, ...this.memory?.habits(this.wallet?.last?.at), ...this.talks?.habits(), due: this.timers?.items?.map(({ label }) => label), ...this.myapps?.habits(), toasts: this.toasts?.habits() ?? null };
         }
         // ---------- previsão do tempo ----------
         async forecast(wish, { wait = () => {
@@ -11554,6 +12460,12 @@ ${said.otto}` : said.otto, at, by };
           return { say: "Pronto. A letra aparece no painel alguns segundos depois de a música começar.", page: "home" };
         }
         // ---------- computador ----------
+        async update({ only }) {
+          if (!this.updates) return { say: "Aqui eu não sei me atualizar." };
+          if (!only || !this.updates.can) return { say: (await this.updates.update()).say };
+          const count = await this.updates.look();
+          return count ? { say: "Tem versão nova. Quer que eu atualize agora? Eu fecho e volto sozinho.", confirm: { type: "update" }, question: "Atualizo agora?" } : { say: "Já estou na versão mais nova." };
+        }
         async status({ what = "all" }) {
           if (what === "volume") {
             const { volume } = this.bridge.state;
@@ -11577,6 +12489,12 @@ ${said.otto}` : said.otto, at, by };
         async lock() {
           await this.pc.lock();
           return { say: "", title: "Bloqueando.", quiet: true };
+        }
+        async power({ action }, { sure = false } = {}) {
+          const again = action === "restart";
+          if (!sure) return { say: `${again ? "Reinicio" : "Desligo"} o computador agora?`, text: "Salve antes o que estiver aberto.", confirm: { type: "power", action } };
+          await this.pc.power(action);
+          return { say: again ? "Reiniciando." : "Desligando. Até logo.", quiet: true };
         }
         async desktop() {
           await this.confirmed(this.bridge.desktop(), "O Windows não respondeu.");
@@ -13847,6 +14765,133 @@ ${known}` : SYSTEM;
     }
   });
 
+  // cerebro/computador.js
+  var require_computador = __commonJS({
+    "cerebro/computador.js"(exports, module) {
+      "use strict";
+      var { understand } = require_requests();
+      var { plain } = require_parser();
+      var PC = "(?:pc|computador|notebook)";
+      var AT = `(?:(?:l[aá] )?no|a[ií] no|pelo|do) (?:meu )?${PC}`;
+      var FIRST = new RegExp(`^\\s*(?:otto[, ]+)?(?:l[aá] )?(?:no|pelo) (?:meu )?${PC}[, ]+`, "i");
+      var LAST = new RegExp(`[, ]+${AT}(?=\\s*(?:por favor|pra mim|para mim)?\\s*[.!?]*\\s*$)`, "i");
+      var NAMED = new RegExp(`\\b${PC}\\b`);
+      var SEND = new RegExp(`^\\s*(?:otto[, ]+)?(?:manda|mande|envia|envie|copia|copie|cola|cole|passa|passe)(?: (?:isso|isto|esse texto|este texto|esse link|este link))? (?:pr[oa]|para o|ao?|no) (?:meu )?${PC}\\s*[:,]\\s*(.+)$`, "is");
+      var MINE = /^(?:money-|note-|timer|memory-|chat$|help$|wake$|cancel$)/;
+      var NOT_LINKED = 'Ainda não estou ligado ao computador. No Otto dele, abra os ajustes, toque em Ligar em "Otto do iPhone" e aponte a câmera para o código.';
+      var AWAY = "Não achei o computador. Ele precisa estar ligado, com o Otto aberto e no mesmo Wi-Fi que o iPhone.";
+      var LOST = "O computador recebeu e não respondeu. Veja lá se deu certo antes de pedir de novo.";
+      var TROUBLE = { away: AWAY, lost: LOST, denied: "O iPhone não me deixa ver a rede. Nos Ajustes dele, em Otto, ligue Rede Local." };
+      var ANSWER_WITHIN = 2 * 6e4;
+      var [NAME, AFTER, MOST] = ["computador", 1500, 300];
+      var SHARED = ["id", "kind", "cents", "what", "category", "from", "day", "parts", "whole", "count", "each"];
+      var Computer = class {
+        constructor({ casa, money, file, now = Date.now }) {
+          Object.assign(this, { casa, money, file, now, linked: false, owed: 0, calls: /* @__PURE__ */ new Map(), count: 0 });
+          this.sent = file.load();
+          casa.volta = (id, json) => {
+            const done = this.calls.get(id);
+            this.calls.delete(id);
+            done?.(JSON.parse(json));
+          };
+        }
+        /** link: a impressão da ligação de agora, ou "". Uma ligação nova não tem gasto nenhum ainda. */
+        link(link) {
+          this.linked = Boolean(link);
+          if (this.sent.link !== link) {
+            this.owed = 0;
+            this.keep({ link, ids: {} });
+          }
+          this.soon();
+        }
+        keep(sent) {
+          this.sent = sent;
+          this.file.save(sent);
+        }
+        /** Devolve a resposta dele, ou { trouble }. */
+        call(value) {
+          return new Promise((done) => {
+            const id = ++this.count;
+            this.calls.set(id, ({ error, text }) => done(error ? { trouble: TROUBLE[error] ? error : "away" } : JSON.parse(text)));
+            this.casa.pc(id, JSON.stringify(value));
+          });
+        }
+        async ask(value) {
+          this.owed = 0;
+          const got = await this.call(value);
+          if (got.trouble) return { ok: false, code: "away", message: TROUBLE[got.trouble], lost: got.trouble === "lost" };
+          if (got.owed) this.owed = this.now();
+          return { ...got, message: got.say, buttons: (got.buttons ?? []).map((one) => ({ ...one, id: `pc:${one.id}` })) };
+        }
+        /** Um pedido que já se sabe que é dele. */
+        async wish(text) {
+          return this.linked ? this.ask({ do: "ask", text }) : { ok: false, message: NOT_LINKED };
+        }
+        choose = (id) => this.ask({ do: "choose", id: id.slice(3) });
+        /** Esta frase é do computador? Devolve a resposta dele, ou null para o Otto daqui cuidar. busy: o daqui espera uma resposta. */
+        async take(text, context, busy) {
+          const waiting = this.owed && this.now() - this.owed < ANSWER_WITHIN;
+          if (waiting && this.linked && !busy) {
+            const got2 = await this.ask({ do: "ask", text, follow: true });
+            if (got2.code !== "unknown" && !(got2.code === "away" && understand(text, context))) return got2;
+          }
+          const [, words] = SEND.exec(text) ?? [];
+          if (words) return this.linked ? this.ask({ do: "text", text: words.trim() }) : { ok: false, message: NOT_LINKED };
+          if (busy || !NAMED.test(plain(text))) return null;
+          const wish = understand(text, context);
+          if (wish && MINE.test(wish.type) && !(FIRST.test(text) && !/^money-/.test(wish.type))) return null;
+          const short = text.replace(FIRST, "").replace(LAST, "").trim();
+          const there = short !== text.trim() && Boolean(short);
+          if (!this.linked) return there && understand(short, context) ? { ok: false, message: NOT_LINKED } : null;
+          if (!there && wish) return null;
+          const got = await this.ask({ do: "ask", text: there ? short : text, ...there && { whole: text } });
+          if (got.code === "unknown" || got.code === "away" && !got.lost && !wish && !(there && understand(short, context))) return null;
+          return got;
+        }
+        // ---------- os gastos ----------
+        /** O que mudou desde a última vez: { put, gone, next }, ou null. */
+        news() {
+          const all = new Map(this.money.state.entries.filter(({ kind }) => kind === "spend" || kind === "income").map((e) => {
+            const one = Object.fromEntries(SHARED.filter((name) => e[name] !== void 0).map((name) => [name, e[name]]));
+            return [e.id, [JSON.stringify(one), one]];
+          }));
+          const { ids } = this.sent;
+          const put = [...all].filter(([id, [sign]]) => ids[id] !== sign).slice(0, MOST);
+          const gone = Object.keys(ids).filter((id) => !all.has(id)).slice(0, MOST);
+          if (!put.length && !gone.length) return null;
+          const next = { ...ids, ...Object.fromEntries(put.map(([id, [sign]]) => [id, sign])) };
+          for (const id of gone) delete next[id];
+          return { put: put.map(([, [, one]]) => one), gone, next };
+        }
+        soon() {
+          if (!this.linked || this.timer || !this.news()) return;
+          this.timer = setTimeout(() => (this.timer = null, void this.share().catch(() => {
+          })), AFTER);
+        }
+        /** Deixa as contas de lá iguais às daqui. Uma de cada vez; o que não foi vai na próxima. */
+        share() {
+          return this.sharing ??= this.push().finally(() => this.sharing = null);
+        }
+        async push() {
+          for (let news = this.linked && this.news(); news; news = this.news()) {
+            const { link } = this.sent;
+            const got = await this.call({ do: "money", put: news.put, gone: news.gone });
+            if (got.trouble || !got.ok || this.sent.link !== link) return false;
+            this.keep({ link, ids: news.next });
+          }
+          return this.linked;
+        }
+        /** "quanto gastei esse mês?": a soma dos dois. null: ele não está por perto, e vale só a daqui. */
+        async total(text) {
+          if (!this.linked || !await this.share()) return null;
+          const got = await this.ask({ do: "ask", text });
+          return got.ok && !got.code ? got : null;
+        }
+      };
+      module.exports = { Computer, NAME };
+    }
+  });
+
   // cerebro/index.js
   var require_index = __commonJS({
     "cerebro/index.js"(exports, module) {
@@ -13862,6 +14907,7 @@ ${known}` : SYSTEM;
       var { PhoneTimers } = require_timers2();
       var { Assistant } = require_assistente();
       var { onPhone } = require_aplicativos();
+      var { Computer, NAME } = require_computador();
       var CREATURES = require_table();
       var { COLORS } = require_colors();
       var HERE = /^(?:time|date|timer(?:-list|-cancel)?|note-(?:add|list|remove)|weather(?:-city)?|calc|chance|creature(?:-list)?|color(?:-list)?|chat|help|wake|cancel|ask|open-site|web-search|play|money-(?!open)[a-z-]+|memory-[a-z]+)$/;
@@ -13903,6 +14949,7 @@ ${known}` : SYSTEM;
         const money = new Money(file("dinheiro", null));
         const wallet = new MoneyReply({ money });
         const memory = new Memory({ load: async () => read("memoria", []), save: async (items) => write("memoria", items), on: () => store.get("lembrar") !== false, turned: (on) => store.set("lembrar", on) });
+        const computer = new Computer({ casa, money, file: file(NAME, { link: "", ids: {} }) });
         const assistant = new Assistant({ memory });
         const weather = new Weather({ store, fetch: (...args) => globalThis.fetch(...args) });
         const creature = {
@@ -13934,9 +14981,20 @@ ${known}` : SYSTEM;
         skills.does.help = () => ({ say: INSTEAD.help() });
         skills.does.chat = (wish) => wish.topic === "privacy" ? { say: PRIVACY } : chat(wish);
         const run = skills.run.bind(skills);
-        skills.run = (wish, options) => {
+        let said = "";
+        skills.run = async (wish, options) => {
+          if (wish.type === "money-ask" && said) {
+            const both = await computer.total(said);
+            if (both) return both;
+          }
           const lost = wish.type === "find-file";
           const app = (lost || /^(?:open-|app-)/.test(wish.type)) && onPhone(wish.name ?? wish.ask?.said);
+          const missing = lost || wish.type === "app-missing";
+          if (computer.linked && said && !app && (missing || !(Object.hasOwn(skills.does, wish.type) && HERE.test(wish.type)) && !INSTEAD[wish.type])) {
+            const got = await computer.wish(said);
+            if (got.ok) return got;
+            if (!missing) throw new Error(got.code === "unknown" ? ONLY_PC : got.message);
+          }
           if (lost && !app) wish = { type: "app-missing", name: wish.ask?.said };
           if (app) {
             casa.abre(app.url, wish.url ?? "");
@@ -13956,6 +15014,7 @@ ${known}` : SYSTEM;
           body: COLORS[coat.color].body
         });
         function tell() {
+          computer.soon();
           casa.mudou(JSON.stringify(state()));
         }
         const clean = ({ ok, say = "", title = "", text = "", message, code, buttons = [], rows = [], island, by, whole }, before) => ({
@@ -13971,6 +15030,17 @@ ${known}` : SYSTEM;
           // O que entrou de dinheiro agora: é o cartão com Desfazer.
           spent: wallet.last !== before && (wallet.last?.did ?? null) !== null
         });
+        const ask = async (text, spoken) => {
+          const theirs = await computer.take(text, brain.context(), Boolean(brain.asked(spoken)));
+          if (theirs) return theirs;
+          said = text;
+          try {
+            return await brain.ask(text, () => {
+            }, { spoken });
+          } finally {
+            said = "";
+          }
+        };
         const answer = async (work) => {
           const before = wallet.last;
           try {
@@ -14000,10 +15070,11 @@ ${known}` : SYSTEM;
             timers.tick();
             tell();
           },
+          /** link: a impressão da ligação com o computador, ou "". */
+          computer: (link) => computer.link(link),
           keys: (json) => assistant.setKeys(JSON.parse(json)),
-          ask: (text, spoken, done) => void answer(() => brain.ask(text, () => {
-          }, { spoken })).then(done),
-          choose: (id, done) => void answer(() => brain.choose(id, () => {
+          ask: (text, spoken, done) => void answer(() => ask(text, spoken)).then(done),
+          choose: (id, done) => void answer(() => id.startsWith("pc:") ? computer.choose(id) : brain.choose(id, () => {
           }, {})).then(done),
           /** Os toques que não são conversa: os botões da ilha e as listas do app. */
           act(name, json, done = () => {

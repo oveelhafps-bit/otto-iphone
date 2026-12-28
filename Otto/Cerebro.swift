@@ -13,6 +13,7 @@ import JavaScriptCore
     private var asked: [Int: Task<Void, Never>] = [:]
     private let net = URLSession(configuration: .ephemeral, delegate: NoDetour(), delegateQueue: nil)
     private let files: Files
+    let elo = Elo()
 
     init(files: Files = Files()) {
         self.files = files
@@ -26,6 +27,7 @@ import JavaScriptCore
         casa.setObject({ [weak self] (id: Int) in MainActor.assumeIsolated { self?.clocks.removeValue(forKey: id)?.invalidate() } } as @convention(block) (Int) -> Void, forKeyedSubscript: "larga" as NSString)
         casa.setObject({ [weak self] (id: Int, json: String) in MainActor.assumeIsolated { self?.fetch(id, json) } } as @convention(block) (Int, String) -> Void, forKeyedSubscript: "pede" as NSString)
         casa.setObject({ [weak self] (id: Int) in MainActor.assumeIsolated { self?.asked.removeValue(forKey: id)?.cancel() } } as @convention(block) (Int) -> Void, forKeyedSubscript: "desiste" as NSString)
+        casa.setObject({ [weak self] (id: Int, json: String) in MainActor.assumeIsolated { self?.computer(id, json) } } as @convention(block) (Int, String) -> Void, forKeyedSubscript: "pc" as NSString)
         casa.setObject({ [weak self] (app: String, site: String) in MainActor.assumeIsolated { self?.open(app, site) } } as @convention(block) (String, String) -> Void, forKeyedSubscript: "abre" as NSString)
         casa.setObject({ [weak self] (json: String) in MainActor.assumeIsolated { self?.changed(Data(json.utf8)) } } as @convention(block) (String) -> Void, forKeyedSubscript: "mudou" as NSString)
         casa.setObject({ [weak self] (json: String) in MainActor.assumeIsolated { self?.rang(Data(json.utf8)) } } as @convention(block) (String) -> Void, forKeyedSubscript: "tocou" as NSString)
@@ -35,6 +37,21 @@ import JavaScriptCore
         guard let url = Bundle.main.url(forResource: "cerebro", withExtension: "js"), let code = try? String(contentsOf: url, encoding: .utf8) else { return }
         js.evaluateScript(code, withSourceURL: url)
         otto?.invokeMethod("start", withArguments: [])
+        linked()
+    }
+
+    /// Conta às regras se há um computador ligado, e qual ligação é.
+    func linked() { otto?.invokeMethod("computer", withArguments: [elo.mark]) }
+
+    private struct Heard: Encodable { var error: String?; var text: String? }
+
+    private func computer(_ id: Int, _ json: String) {
+        Task {
+            var heard = Heard()
+            do { heard.text = try await elo.say(json) } catch { heard.error = (error as? Elo.Trouble)?.rawValue ?? "away" }
+            guard let data = try? JSONEncoder().encode(heard) else { return }
+            casa.invokeMethod("volta", withArguments: [id, String(decoding: data, as: UTF8.self)])
+        }
     }
 
     func keys(_ keys: [String: String]) {
