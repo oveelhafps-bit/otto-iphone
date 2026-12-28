@@ -7,7 +7,7 @@ class IA(BaseHTTPRequestHandler):
         asked = json.loads(self.rfile.read(int(self.headers['content-length'])))
         said = json.dumps(asked['messages'][-1], ensure_ascii=False)
         print(self.path, asked['model'], flush=True)
-        if 'silêncio' in said or asked['model'].startswith('gemini'):
+        if 'sossego' in said or asked['model'].startswith('gemini'):
             time.sleep(120)
             return
         words = json.dumps({'choices': [{'index': 0, 'delta': {'content': 'Por causa da luz do sol.'}, 'finish_reason': 'stop'}]})

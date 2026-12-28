@@ -29,7 +29,7 @@ import XCTest
         }
     }
 
-    /// Com a IA de mentira de teste/ia.py: a primeira nunca responde, a segunda responde, e "silêncio" cala todas.
+    /// Com a IA de mentira de teste/ia.py: a primeira nunca responde, a segunda responde, e "sossego" cala todas.
     func testAnswer() {
         continueAfterFailure = true
         let fake = ["-ia", "http://localhost:8123"]
@@ -38,7 +38,7 @@ import XCTest
         photo("j-demorando")
         XCTAssertTrue(app.staticTexts["Por causa da luz do sol."].waitForExistence(timeout: 20), "A segunda IA não assumiu")
         photo("k-respondeu")
-        ask("por que existe silêncio", fake)
+        ask("por que eu gosto de sossego", fake)
         let gave = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'demor' AND label CONTAINS 'Tente de novo'")).firstMatch
         XCTAssertTrue(gave.waitForExistence(timeout: 58), "Ficou pensando para sempre")
         photo("l-desistiu")

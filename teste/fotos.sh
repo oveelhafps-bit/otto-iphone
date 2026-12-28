@@ -16,6 +16,7 @@ pede() { xcrun simctl terminate "$ID" br.otto.iphone 2>/dev/null; xcrun simctl l
 ESPERA=15 pede; foto 1-comeco
 pede -pede "gastei 15 reais com um monster"; foto 2-gasto
 xcrun simctl launch "$ID" com.apple.Preferences; sleep 3; foto 3-ilha-gato
+xcrun simctl spawn "$ID" log show --last 2m --style compact --predicate 'eventMessage CONTAINS "br.otto.iphone.ilha" OR process == "OttoIlha"' 2>/dev/null | grep -iE "error|fail|crash|denied|payload|descriptor" | head -60 > sai/ilha-comeco.txt
 pede -folha settings; foto 4-ajustes
 # A pergunta do alarme fica na tela mesmo depois de fechar o app: quem responde é a prova, e por isso ela vem antes.
 xcrun simctl terminate "$ID" br.otto.iphone
