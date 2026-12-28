@@ -5,7 +5,7 @@ on:
     branches: [main]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write # para publicar o Otto.ipa
 concurrency:
   group: iphone
   cancel-in-progress: true
@@ -28,6 +28,10 @@ jobs:
         continue-on-error: true
         timeout-minutes: 12
         run: bash teste/fotos.sh
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with: { name: Otto-iPhone, path: sai, retention-days: 30 }
+      - name: Publica
+        if: ${{ !cancelled() && hashFiles('sai/Otto.ipa') != '' }}
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release view ultima >/dev/null 2>&1 || gh release create ultima --title "Otto para iPhone" --notes "Sempre a última versão montada. O Otto.ipa vai sem assinatura."
+          (cd sai && zip -qry fotos.zip . -x Otto.ipa)
+          gh release upload ultima sai/Otto.ipa sai/fotos.zip --clobber
