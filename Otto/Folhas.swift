@@ -1,4 +1,5 @@
 import PhotosUI
+import QuickLook
 import SwiftUI
 
 private func reais(_ cents: Int) -> String { (Double(cents) / 100).formatted(.currency(code: "BRL").locale(Locale(identifier: "pt_BR"))) }
@@ -6,6 +7,7 @@ private func reais(_ cents: Int) -> String { (Double(cents) / 100).formatted(.cu
 /// O que ele guarda para a pessoa, para ver e apagar.
 struct Coisas: View {
     let otto: Otto
+    @State private var shown: URL?
     var body: some View {
         let things = otto.things
         List {
@@ -38,6 +40,28 @@ struct Coisas: View {
                 }
                 .onDelete { remove("owed-remove", $0.map { things.owed[$0].id }) }
             }
+            if otto.computer != nil || !otto.mail.papers.isEmpty {
+                Section("Do computador") {
+                    if otto.mail.papers.isEmpty { empty("No PC, diga “manda esse arquivo pro iPhone” e ele aparece aqui.") }
+                    ForEach(otto.mail.papers) { paper in
+                        HStack {
+                            Button { shown = paper.url } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(paper.id).lineLimit(1).truncationMode(.middle)
+                                    Text(Int64(paper.size).formatted(.byteCount(style: .file))).font(.footnote).foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                            }
+                            .foregroundStyle(.primary)
+                            ShareLink(item: paper.url) { Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44) }.accessibilityLabel("Compartilhar \(paper.id)")
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    .onDelete { for paper in $0.map({ otto.mail.papers[$0] }) { otto.mail.remove(paper) } }
+                    Button { otto.pick = .photo } label: { Label("Mandar fotos para o computador", systemImage: "photo") }.foregroundStyle(.primary)
+                    Button { otto.pick = .file } label: { Label("Mandar um arquivo", systemImage: "doc") }.foregroundStyle(.primary)
+                }
+            }
             notes("Compras", "compras", "Diga “põe leite na lista de compras”.")
             notes("Tarefas", "tarefas", "Diga “põe lavar o carro na lista de tarefas”.")
             notes("Notas", nil, "Diga “anota que a vaga é a 42”.")
@@ -48,6 +72,8 @@ struct Coisas: View {
         }
         .fontDesign(.rounded)
         .contentMargins(.top, 34, for: .scrollContent)
+        .quickLookPreview($shown)
+        .onAppear { otto.mail.list() }
     }
 
     private func notes(_ name: String, _ list: String?, _ tip: String) -> some View {
@@ -124,6 +150,7 @@ struct Ajustes: View {
                 Toggle("Vai chover", isOn: $otto.rainy)
                 Toggle("Bom dia", isOn: $otto.morning)
                 if otto.morning { DatePicker("Hora do bom dia", selection: morningAt, displayedComponents: .hourAndMinute) }
+                Toggle("Resumo da semana", isOn: $otto.weekly)
             } header: { Text("Avisar sozinho") } footer: {
                 Text(otto.things.city.map { "Uma hora antes da chuva em \($0), e um resumo do dia de manhã. Abra o Otto de vez em quando: é quando a previsão com certeza se atualiza." } ?? "Primeiro me conte a sua cidade. Diga ou escreva “moro em Recife”.")
             }
@@ -143,7 +170,7 @@ struct Ajustes: View {
                     Text("No Otto do PC, abra os ajustes e toque em Ligar em “Otto do iPhone”. Depois aponte a câmera do iPhone para o código.")
                 }
             } header: { Text("Otto do computador") } footer: {
-                Text(otto.computer == nil ? "Aí você pede aqui e acontece lá. Os dois precisam estar no mesmo Wi-Fi." : "Diga “abre o Spotify no computador” ou “como tá meu PC?”. Os gastos daqui também vão para as contas de lá.")
+                Text(otto.computer == nil ? "Aí você pede aqui e acontece lá. Os dois precisam estar no mesmo Wi-Fi." : "Diga “abre o Spotify no computador”, “como tá meu PC?” ou “manda uma foto pro computador”. Os gastos daqui também vão para as contas de lá.")
             }
             Section("Chamar sem abrir o app") {
                 Text("Botão de Ação: Ajustes do iPhone, Botão de Ação, Atalho, Falar com o Otto.")

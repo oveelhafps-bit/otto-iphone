@@ -4278,6 +4278,74 @@
     }
   });
 
+  // ../src/main/sendwords.js
+  var require_sendwords = __commonJS({
+    "../src/main/sendwords.js"(exports, module) {
+      "use strict";
+      var { plain } = require_parser();
+      var VERB = "(?:mand(?:a|e|ar)|envi(?:a|e|ar)|pass(?:a|e|ar)|jog(?:a|ue|ar)|coloc(?:a|ar)|coloque|copi(?:a|e|ar)|transfer(?:e|ir)|p[oõ]e|bot(?:a|e|ar))";
+      var TO = "(?:pr[oa]|para (?:o|a)|para|no|na|ao)(?: meu| minha)? (?:otto do )?(?:iphone|celular|telefone)";
+      var START = "^\\s*(?:(?:ei|oi)[, ]+)?(?:otto[, ]+)?(?:por favor[, ]+)?(?:(?:voc[eê] )?(?:pode|consegue|d[aá] pra|quero|quero que voc[eê]) )?";
+      var END = "(?:[, ]+(?:por favor|a[ií]|agora|pra mim|para mim))?\\s*[.!?]*\\s*$";
+      var SHAPES = [new RegExp(`${START}${VERB} (?:para mim |pra mim |me )?(.+?),? ${TO}${END}`, "i"), new RegExp(`${START}${VERB} ${TO}[:,]? (.+?)${END}`, "i")];
+      var NOT_FILE = /^(?:(?:uma?|a|o|essa?|esta|est[ae]) )?(?:mensagem|msg|zap|recado|oi|ola|link|site|texto|numero|timer|lembrete|musica que|volume)\b/;
+      var TRAY = /^(?:(?:tudo )?(?:o )?que (?:esta|ta|eu (?:guardei|coloquei)|tem) (?:guardado )?(?:na bandeja|em voce|ai|guardado)|(?:os |esses )?arquivos (?:guardados|da bandeja)|(?:a )?bandeja(?: toda)?)$/;
+      function understandSend(text, known) {
+        const said = String(text).normalize("NFC");
+        if (said.length > 160 || !/iphone|celular|telefone/i.test(said)) return null;
+        const what = SHAPES.map((shape) => shape.exec(said)?.[1]).find(Boolean)?.trim();
+        if (!what) return null;
+        const flat = plain(what).toLowerCase();
+        if (NOT_FILE.test(flat)) return null;
+        if (TRAY.test(flat)) return { type: "send-phone", tray: true };
+        if (/^(?:um|algum|uns|alguns) (?:arquivos?|documentos?|fotos?|imagem|imagens|videos?|pdfs?)$/.test(flat)) return { type: "pick-file", send: true };
+        const wish = known(`abre ${what}`);
+        if (wish?.type === "open-pointed" || wish?.type === "find-file" && !wish.unsure) return { type: "send-phone", ask: wish.ask, pointed: wish.type === "open-pointed" };
+        return null;
+      }
+      module.exports = { understandSend };
+    }
+  });
+
+  // ../src/main/aquawords.js
+  var require_aquawords = __commonJS({
+    "../src/main/aquawords.js"(exports, module) {
+      "use strict";
+      var { plain } = require_parser();
+      var flat = (value) => plain(value).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+      var AQUA = "(?:aqua|water ?cooler|watercooler|cooler)";
+      var HOT = [
+        [/processador|cpu/, "cpu"],
+        [/placa(?: de video)?|gpu|video/, "gpu"],
+        [/agua|liquido/, "liquid"]
+      ];
+      var PART = "(?:processador|cpu|placa de video|placa|gpu|(?:meu )?(?:pc|computador)|agua do (?:pc|cooler|water ?cooler)|water ?cooler)";
+      var RULES = [
+        [new RegExp(`^(?:(?:qual (?:e )?|como (?:esta|ta) |quanto (?:esta|ta) |ve |me (?:diz|fala) )?(?:a )?temperaturas? (?:atual )?(?:d[oae] )?${PART}|(?:o |a )?${PART} (?:esta|ta) (?:muito )?(?:quente|fervendo|esquentando)|quantos graus (?:esta|ta) (?:o |a )?${PART}|(?:esta|ta) (?:muito )?quente (?:o |a )?${PART})(?: agora)?$`), (_, said) => ({ do: "heat", what: HOT.find(([part]) => part.test(said.replace(/water ?cooler/, "")))?.[1] ?? "all" })],
+        [new RegExp(`^(?:quais|que|mostra as|lista as|ver as) (?:sao as )?telas (?:(?:tem|existem|ha|salvas)(?: n?o)? ?|d?n?o )+${AQUA}$`), () => ({ do: "screens" })],
+        [new RegExp(`^(?:muda|troca|mude|troque) (?:a )?tela (?:do|no) ${AQUA}$`), () => ({ do: "screen", name: "" })],
+        [new RegExp(`^(?:muda|troca|mude|troque|coloca|poe|bota|usa) (?:a |o )?(?:tela )?(?:(?:do|no) ${AQUA} (?:para|pra|por|pela|pro|a|o)(?: a| o)?(?: tela)? (?<a>.+)|(?<b>.+?) (?:no|do) ${AQUA})$`), ({ a, b }) => /^(?:o )?brilho|aviso/.test(a ?? b) ? null : { do: "screen", name: a ?? b }],
+        [new RegExp(`^(?:(?:coloca|poe|bota|deixa|muda|aumenta|diminui|abaixa) )?(?:o )?brilho d?n?o ${AQUA} (?:em |para |pra |no )?(?<n>\\d{1,3})(?: ?%| por cento)?$`), ({ n }) => Number(n) <= 100 ? { do: "level", to: Number(n) } : null],
+        [new RegExp(`^(?:qual (?:e )?|quanto (?:esta|ta) |como (?:esta|ta) )(?:o )?brilho d?n?o ${AQUA}$`), () => ({ do: "level" })],
+        [new RegExp(`^(?:para(?: de)?|nao|desliga|desativa|tira) (?:(?:mostrar|mostra|mostre|colocar) )?(?:mais )?(?:os )?(?:avisos )?(?:n?d?o )${AQUA}$`), () => ({ do: "notices", on: false })],
+        [new RegExp(`^(?:liga|ativa|volta(?: a)?|pode)(?: mostrar)? (?:os )?avisos n?d?o ${AQUA}$`), () => ({ do: "notices", on: true })]
+      ];
+      function understandAqua(text) {
+        const raw = String(text).normalize("NFC").trim();
+        if (raw.length > 200) return null;
+        const shown = new RegExp(`^(?:otto[, ]+)?(?:mostr[ae]|escrev[ae]) (.+?) (?:no|na tela do) ${AQUA}[.!]*$`, "i").exec(raw)?.[1];
+        const said = flat(raw.replace(/%/g, " por cento ")).replace(/^(?:(?:ei|oi) )?(?:otto )?(?:por favor )?/, "").replace(/ (?:por favor|ai)$/, "");
+        for (const [shape, make] of RULES) {
+          const m = said.match(shape);
+          const wish = m && make(m.groups ?? {}, said);
+          if (wish) return { type: "aqua", ...wish };
+        }
+        return shown && !/^(?:as? )?telas?|avisos?$/i.test(shown) ? { type: "aqua", do: "show", text: shown.replace(/^["“]|["”]$/g, "") } : null;
+      }
+      module.exports = { understandAqua };
+    }
+  });
+
   // ../src/main/lightwords.js
   var require_lightwords = __commonJS({
     "../src/main/lightwords.js"(exports, module) {
@@ -8976,6 +9044,7 @@ $p = Get-Process -Name 'Abre ai' -ErrorAction SilentlyContinue | Where-Object { 
         "now-playing",
         "chance",
         "brief",
+        "week",
         "say"
       ]);
       var TOASTS = /* @__PURE__ */ new Set(["mute", "unmute", "off", "list", "last"]);
@@ -10372,6 +10441,8 @@ ${said.otto}` : said.otto, at, by };
       var { wantsRate, topicOf } = require_world();
       var { understandBusy } = require_busywords();
       var { understandOwed } = require_owedwords();
+      var { understandSend } = require_sendwords();
+      var { understandAqua } = require_aquawords();
       var { wantsLight } = require_lightwords();
       var { understandToasts } = require_toastwords();
       var { PROGRAMS, SITES, FOLDERS, SETTINGS, SEARCH } = require_catalog();
@@ -11151,6 +11222,11 @@ ${said.otto}` : said.otto, at, by };
       var HABITS = [
         // --- o dia ---
         [closed(`(?:(?:me )?(?:da|de|dar|faz|conta|${SHOW}) )?(?:o )?resumo d[eo](?: meu)? (?:dia|hoje)|(?:como (?:vai ser|esta|ta|fica)|o que tem(?: n[oa])?) (?:o )?meu dia(?: hoje)?`), () => ({ type: "brief" })],
+        // --- a semana ---
+        [
+          closed(`(?:(?:me )?(?:da|de|dar|faz|conta|${SHOW}) )?(?:o )?resumo (?:d[aeo]|dessa|desta)(?: minha)? semana(?<last> passada)?|como (?:foi|esta|ta|anda)(?: a)?(?: minha| essa)? semana(?<last2> passada)?`),
+          ({ text }) => ({ type: "week", .../passada/.test(text) ? { which: "last" } : /dessa|desta|essa|esta |ta /.test(text) && { which: "this" } })
+        ],
         // --- ditado ---
         [
           closed(
@@ -11566,6 +11642,8 @@ ${said.otto}` : said.otto, at, by };
         const flat = options.tools && flatten(clean(text)).replace(/\s+/g, " ").trim().replace(/^(?:(?:ei|oi|o) )?otto |^por favor | por favor$/g, "");
         const own = flat && (understandCare(flat) ?? understandAgenda(flat) ?? understandCopies(flat) ?? understandBusy(flat) ?? (options.reading ? null : understandText(flat)));
         if (own) return own;
+        const far = options.tools && (understandAqua(text) ?? understandSend(text, (phrase) => understandRest(phrase, options)));
+        if (far) return far;
         const game = flat && (understandCs(flat) ?? understandFootball(flat));
         if (game) return { ...game, search: { ...search(squeeze(clean(text))), live: "football" } };
         return understandMemory(text, { ...options, known: (phrase) => understandRest(phrase, options) }) ?? understandRest(text, options);
@@ -11625,6 +11703,7 @@ ${said.otto}` : said.otto, at, by };
         const bareHour = half.needs === "when" && !/minuto|segundo|daqui|\b(?:em|as)\b/.test(plain(text));
         if (half.needs === "how-long" && new RegExp(`^ *(?:uns |umas )?${NUMBER} *$`).test(plain(text))) text = `${text.trim().replace(/^uns |^umas /i, "")} minutos`;
         const joined = bareHour && understand(`${half.before} às ${text}`, options) || understand(`${half.before} ${text}`, options);
+        if (half.send && !(reply?.type === "find-file" && !reply.unsure && joined?.type === "send-phone") && (reply || joined?.type !== "send-phone")) return reply;
         if (reply && joined?.type === "find-file" && reply.type !== "open-app") return reply;
         if (half.options?.length && !half.ai) {
           const short = text.trim().split(/\s+/).length <= 3;
@@ -12310,6 +12389,55 @@ ${said.otto}` : said.otto, at, by };
     }
   });
 
+  // ../src/main/week.js
+  var require_week = __commonJS({
+    "../src/main/week.js"(exports, module) {
+      "use strict";
+      var { reais } = require_money();
+      var and = (items) => items.length > 1 ? `${items.slice(0, -1).join(", ")} e ${items.at(-1)}` : items[0] ?? "";
+      var shift = (day, n) => {
+        const date = /* @__PURE__ */ new Date(`${day}T12:00:00`);
+        date.setDate(date.getDate() + n);
+        return date.toLocaleDateString("sv");
+      };
+      var weekday = (day) => (/* @__PURE__ */ new Date(`${day}T12:00:00`)).getDay();
+      var short = (day) => day.split("-").reverse().slice(0, 2).join("/");
+      var mondayOf = (day) => shift(day, -((weekday(day) + 6) % 7));
+      function spentIn(money, from, to, name) {
+        const items = money.list({ from, to, name });
+        const by = /* @__PURE__ */ new Map();
+        for (const { entry, cents } of items) by.set(entry.category, (by.get(entry.category) ?? 0) + cents);
+        return { cents: items.reduce((sum, { cents }) => sum + cents, 0), count: items.length, top: [...by].sort((a, b) => b[1] - a[1]) };
+      }
+      function week({ money, owed = null }, { which = null } = {}) {
+        const today = money.today();
+        const now = mondayOf(today);
+        const last = which === "last" || !which && today === now;
+        const from = last ? shift(now, -7) : now;
+        const end = shift(from, 6);
+        const to = end > today ? today : end;
+        const spent = spentIn(money, from, to, last ? "last-week" : "week");
+        const lines = [];
+        if (spent.count) {
+          const top = spent.top.slice(0, 3).map(([name, cents]) => `${name} ${reais(cents)}`);
+          lines.push(`${spent.top.length > 1 ? "Mais em " : ""}${and(top)}.`);
+          const before = spentIn(money, shift(from, -7), shift(from, -1), "last-week");
+          const gap = spent.cents - before.cents;
+          if (to === end && before.count) lines.push(gap ? `${reais(Math.abs(gap))} a ${gap > 0 ? "mais" : "menos"} que na semana anterior.` : "O mesmo que na semana anterior.");
+        }
+        const people = owed?.people() ?? [];
+        const names = (list) => and([...list.slice(0, 3).map((p) => `${owed.called(p)} ${reais(Math.abs(p.cents))}`), ...list.length > 3 ? [`mais ${list.length - 3}`] : []]);
+        const [theirs, hers] = [people.filter(({ cents }) => cents > 0), people.filter(({ cents }) => cents < 0)];
+        if (theirs.length) lines.push(`Ainda te ${theirs.length > 1 ? "devem" : "deve"}: ${names(theirs)}.`);
+        if (hers.length) lines.push(`Você deve: ${names(hers)}.`);
+        const when = last ? "Semana passada" : "Essa semana";
+        const title = spent.count ? `${when}, ${reais(spent.cents)}` : `${when}, nenhum gasto anotado`;
+        return { say: `${title}. ${lines.join(" ")}`.trim(), title, text: [`De ${short(from)} a ${short(to)}, ${spent.count === 1 ? "1 gasto" : `${spent.count} gastos`}.`, ...lines].join("\n"), card: true, buttons: [{ label: "Ver gastos", wish: { type: "money-open" } }], empty: !spent.count && !people.length, from };
+      }
+      module.exports = { week, mondayOf };
+    }
+  });
+
   // ../src/main/busy.js
   var require_busy = __commonJS({
     "../src/main/busy.js"(exports, module) {
@@ -12483,6 +12611,7 @@ ${said.otto}` : said.otto, at, by };
   var require_skills = __commonJS({
     "../src/main/skills.js"(exports, module) {
       "use strict";
+      var { week } = require_week();
       var { clock: shortClock } = require_busy();
       var { parseTimer, plain } = require_parser();
       var { amount } = require_water();
@@ -12565,6 +12694,7 @@ ${said.otto}` : said.otto, at, by };
         constructor({ bridge, timers, notes, apps, pc, focus, water, lyrics, creature = { kind: null }, coat = null, models, wallet = null, memory = null, talks = null, reader = null, weather, world = null, light = null, away = null, owed = null, messages, toasts, access = null, updates = null, dictate = null, routines = null, brief = null, copies = null, texts = null, care = null, agenda = null, football = null, cs = null, listening = () => false, now = Date.now, random = Math.random }) {
           Object.assign(this, { bridge, timers, notes, apps, pc, focus, water, lyrics, creature, coat, models, wallet, memory, talks, reader, weather, world, light, away, owed, messages, toasts, access, updates, dictate, routines, brief, copies, texts, care, agenda, football, cs, listening, now, random });
           this.jokes = 0;
+          this.aqua = null;
           this.opening = null;
           this.myapps = null;
           this.does = {
@@ -12604,6 +12734,8 @@ ${said.otto}` : said.otto, at, by };
             dictate: () => this.dictate ? (this.dictate(), { say: "", title: "Pode ditar.", quiet: true }) : { say: "Aqui eu não consigo escrever nos outros programas." },
             routine: (w, options) => this.routines?.plan(w, options) ?? null,
             brief: () => this.brief?.ask() ?? null,
+            week: ({ which }) => this.wallet ? week({ money: this.wallet.money, owed: this.owed }, { which }) : null,
+            aqua: (w) => this.aqua?.plan(w) ?? { say: "Isso só funciona no computador." },
             agenda: (w) => this.agenda?.plan(w) ?? null,
             football: async (w) => {
               if (w.do === "stop" && this.cs?.stop()) return { say: "Parei de acompanhar o jogo." };
@@ -12897,10 +13029,11 @@ ${said.otto}` : said.otto, at, by };
         debt(wish, undo, { confirm, half }) {
           if (!this.owed || confirm) return "";
           if (wish.type === "money-add") return undo && !wish.settled ? this.owed.follow(wish.items, undo) : "";
-          if (wish.type === "money-undo") return void this.owed.unfollow(wish.step) ?? "";
-          if (wish.type !== "money-fix") return "";
-          if (wish.do === "undo") return void this.owed.unfollow() ?? "";
-          return wish.do === "amount" && undo && !half ? this.owed.refollow(wish.cents) : "";
+          if (wish.type === "money-undo" || wish.type === "money-fix" && wish.do === "undo") {
+            this.owed.unfollow(wish.step);
+            return "";
+          }
+          return wish.type === "money-fix" && wish.do === "amount" && undo && !half ? this.owed.refollow(wish.cents) : "";
         }
         focusOn({ action, work, rest }) {
           const { focus } = this;
@@ -13000,7 +13133,8 @@ ${said.otto}` : said.otto, at, by };
             disk: disk ? `Há ${number(Math.round(disk.free / 1024 ** 3))} gigas livres de ${number(Math.round(disk.total / 1024 ** 3))}.` : "Não consegui ver o espaço em disco.",
             all: `O processador está em ${cpu ?? 0}% e a memória em ${memory}%. ${power}`.trim()
           };
-          return { say: lines[what] ?? lines.all };
+          const heat = what === "all" && this.aqua ? await this.aqua.state() : null;
+          return { say: [lines[what] ?? lines.all, heat && this.aqua.heat(heat)].filter(Boolean).join(" ") };
         }
         async print() {
           await this.pc.print();
@@ -15663,6 +15797,11 @@ ${known}` : SYSTEM;
       var LAST = new RegExp(`[, ]+${AT}(?=\\s*(?:por favor|pra mim|para mim)?\\s*[.!?]*\\s*$)`, "i");
       var NAMED = new RegExp(`\\b${PC}\\b`);
       var SEND = new RegExp(`^\\s*(?:otto[, ]+)?(?:manda|mande|envia|envie|copia|copie|cola|cole|passa|passe)(?: (?:isso|isto|esse texto|este texto|esse link|este link))? (?:pr[oa]|para o|ao?|no) (?:meu )?${PC}\\s*[:,]\\s*(.+)$`, "is");
+      var PICK = new RegExp(`^(?:otto )?(?:(?:eu )?(?:quero|pode|da pra) )?(?:mand|envi|pass|copi|coloc|transfer)(?:a|e|ar|ir) (?:(?:um|uma|uns|umas|o|a|os|as|ess[ae]s?|est[ae]s?|minhas?|meus?|algum|algumas?) )*(fotos?|videos?|imagem|imagens|prints?|arquivos?|documentos?|pdfs?) (?:pr[oa]|para o|para|ao?|no) (?:meu )?${PC}(?: (?:por favor|agora))?$`);
+      function whatToSend(text) {
+        const [, what] = PICK.exec(plain(text).replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim()) ?? [];
+        return what ? /^(?:foto|video|imag|print)/.test(what) ? "photo" : "file" : null;
+      }
       var MINE = /^(?:money-|owe$|note-|timer|memory-|chat$|help$|wake$|cancel$)/;
       var NOT_LINKED = 'Ainda não estou ligado ao computador. No Otto dele, abra os ajustes, toque em Ligar em "Otto do iPhone" e aponte a câmera para o código.';
       var AWAY = "Não achei o computador. Ele precisa estar ligado, com o Otto aberto e no mesmo Wi-Fi que o iPhone.";
@@ -15787,7 +15926,7 @@ ${known}` : SYSTEM;
           return got.ok && !got.code ? got : null;
         }
       };
-      module.exports = { Computer, NAME };
+      module.exports = { Computer, NAME, whatToSend };
     }
   });
 
@@ -15810,16 +15949,16 @@ ${known}` : SYSTEM;
       var { onPhone } = require_aplicativos();
       var { sky } = require_ceu();
       var { offerReceipt, wantsReceipt } = require_nota();
-      var { Computer, NAME } = require_computador();
+      var { Computer, NAME, whatToSend } = require_computador();
       var CREATURES = require_table();
       var { COLORS } = require_colors();
-      var HERE = /^(?:time|date|timer(?:-list|-cancel)?|note-(?:add|list|remove)|weather(?:-city)?|calc|chance|creature(?:-list)?|color(?:-list)?|chat|help|wake|cancel|ask|open-site|web-search|rate|news|owe|play|scam(?:-(?:ask|help|open))?|money-(?!open)[a-z-]+|memory-[a-z]+)$/;
+      var HERE = /^(?:time|date|timer(?:-list|-cancel)?|note-(?:add|list|remove)|weather(?:-city)?|calc|chance|creature(?:-list)?|color(?:-list)?|chat|help|wake|cancel|ask|open-site|web-search|rate|news|week|owe|play|scam(?:-(?:ask|help|open))?|money-(?!open)[a-z-]+|memory-[a-z]+)$/;
       var ONLY_PC = "Isso eu ainda só faço no computador.";
       var INSTEAD = {
         "app-missing": ({ name }) => `Ainda não sei abrir ${name || "esse aplicativo"} no iPhone.`,
         roam: () => "No iPhone eu moro na ilha, e a Apple não me deixa passear.",
         come: () => "Estou aqui na ilha.",
-        help: () => "Faço timer e lembrete, anoto gastos e quem te deve, notas e compras, digo a previsão do tempo, o dólar e as notícias, confiro se uma mensagem é golpe, faço contas, lembro do que você me conta e converso. Também viro bicho e mudo de cor."
+        help: () => "Faço timer e lembrete, anoto gastos e quem te deve, faço o resumo da semana, notas e compras, digo a previsão do tempo, o dólar e as notícias, confiro se uma mensagem é golpe, faço contas, lembro do que você me conta e converso. Também viro bicho e mudo de cor."
       };
       var SCAM = "https://oveelhafps-bit.github.io/e-golpe/";
       var PRIVACY = "Só ouço quando você me chama, e o microfone fecha quando você termina. O que eu não resolvo sozinho vai, em texto, para a IA da chave que você pôs.";
@@ -15900,7 +16039,8 @@ ${known}` : SYSTEM;
         let said = "";
         skills.run = async (wish, options) => {
           if (wish.type === "owe" && ["ask", "charge", "paid"].includes(wish.do)) await computer.debts();
-          if (wish.type === "money-ask" && said) {
+          if (wish.type === "week") await computer.debts();
+          if (["money-ask", "week"].includes(wish.type) && said) {
             const both = await computer.total(said);
             if (both) return both;
           }
@@ -15936,7 +16076,7 @@ ${known}` : SYSTEM;
           computer.soon();
           casa.mudou(JSON.stringify(state()));
         }
-        const clean = ({ ok, say = "", title = "", text = "", message, code, buttons = [], rows = [], island, by, whole, check, camera }, before) => ({
+        const clean = ({ ok, say = "", title = "", text = "", message, code, buttons = [], rows = [], island, by, whole, check, camera, pick }, before) => ({
           ok,
           say: ok ? say || title : message ?? "Algo deu errado.",
           title,
@@ -15947,12 +16087,15 @@ ${known}` : SYSTEM;
           whole: whole || null,
           check: check ?? null,
           camera: Boolean(camera),
+          pick: pick ?? null,
           buttons: [...rows, ...buttons].filter(({ id }) => id).map(({ id, label, stem = "", end = "", strong = false }) => ({ id, label: label ?? `${stem}${end}`, strong })),
           // O que entrou de dinheiro agora: é o cartão com Desfazer.
           spent: wallet.last !== before && (wallet.last?.did ?? null) !== null
         });
         const ask = async (text, spoken) => {
           if (wantsReceipt(text)) return { ok: true, say: "Deixe a nota inteira na foto.", camera: true };
+          const pick = whatToSend(text);
+          if (pick) return computer.linked ? { ok: true, say: pick === "photo" ? "Escolha as fotos." : "Escolha o arquivo.", pick } : computer.wish(text);
           const theirs = await computer.take(text, brain.context(), Boolean(brain.asked(spoken)));
           if (theirs) return theirs;
           said = text;

@@ -206,6 +206,7 @@ struct Reply: Decodable {
     var spent = false
     var check: String? // conferir isto no É golpe?
     var camera: Bool? // abrir a câmera para uma nota
+    var pick: String? // escolher uma foto ou um arquivo para o computador
 
     init(ok: Bool, say: String) { (self.ok, self.say) = (ok, say) }
 }

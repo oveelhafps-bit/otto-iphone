@@ -5,6 +5,7 @@ import UserNotifications
 /// Põe na ilha o que está acontecendo, e deixa marcado o aviso com som. Quem garante a hora é o aviso: a ilha não toca.
 @MainActor final class Avisos: NSObject, UNUserNotificationCenterDelegate {
     var act: (_ name: String, _ id: String, _ label: String) async -> Void = { _, _, _ in }
+    var week: () -> Void = {}
     private var back: Task<Void, Never>?
     private var rain: Sky.Rain?
     private let center = UNUserNotificationCenter.current()
@@ -98,6 +99,16 @@ import UserNotifications
         await mark("chuva", rain.title, rain.text, warn)
     }
 
+    /// No domingo às 18h, só o convite: os valores aparecem com o Otto aberto.
+    func weekly(_ on: Bool) async {
+        center.removePendingNotificationRequests(withIdentifiers: ["semana"])
+        guard on else { return }
+        await mayTell()
+        let content = UNMutableNotificationContent()
+        (content.title, content.body, content.sound) = ("O resumo da sua semana", "Quanto foi, com o quê, e quem ainda te deve.", .default)
+        try? await center.add(UNNotificationRequest(identifier: "semana", content: content, trigger: UNCalendarNotificationTrigger(dateMatching: DateComponents(hour: 18, weekday: 1), repeats: true)))
+    }
+
     private func mark(_ id: String, _ title: String, _ text: String, _ at: Double) async {
         let left = at / 1000 - Date.now.timeIntervalSince1970
         guard left > 1 else { return }
@@ -155,6 +166,7 @@ import UserNotifications
 
     nonisolated func userNotificationCenter(_: UNUserNotificationCenter, willPresent _: UNNotification) async -> UNNotificationPresentationOptions { [.sound, .banner] }
     nonisolated func userNotificationCenter(_: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        if response.notification.request.identifier == "semana", response.actionIdentifier == UNNotificationDefaultActionIdentifier { return await week() }
         let info = response.notification.request.content.userInfo
         guard ["again", "done"].contains(response.actionIdentifier), let id = info["id"] as? String else { return }
         await act(response.actionIdentifier, id, info["label"] as? String ?? "")

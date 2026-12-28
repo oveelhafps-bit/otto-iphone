@@ -15,6 +15,9 @@ import SwiftUI
     private(set) var computer: String? // o nome do computador ligado
     var scam: String? // o que conferir no É golpe?; vazio: ele pergunta o quê
     var camera = false // a câmera aberta para uma nota
+    enum Pick: String { case photo, file }
+    var pick: Pick? // escolhendo o que vai para o computador
+    let mail: Carteiro
     var invite: Elo.Link? // o código que a câmera leu, esperando o sim da pessoa
     private(set) var slow = false // está pensando há mais tempo do que o normal
     let looks: Looks
@@ -28,6 +31,8 @@ import SwiftUI
     var morning = UserDefaults.standard.bool(forKey: "bomDia") { didSet { UserDefaults.standard.set(morning, forKey: "bomDia"); foresee(ask: morning) } }
     var morningAt = UserDefaults.standard.object(forKey: "bomDiaHora") as? Int ?? 420 { didSet { UserDefaults.standard.set(morningAt, forKey: "bomDiaHora"); foresee() } }
 
+    var weekly = UserDefaults.standard.bool(forKey: "semana") { didSet { UserDefaults.standard.set(weekly, forKey: "semana"); let on = weekly; Task { await warnings.weekly(on) } } }
+
     var alarm = Alarme.loud { didSet { Alarme.loud = alarm; refresh() } }
 
     @ObservationIgnored private let brain = Cerebro()
@@ -40,6 +45,7 @@ import SwiftUI
     @ObservationIgnored private var looking: Task<Void, Never>?
 
     private init() {
+        mail = Carteiro(brain.elo)
         brain.start()
         computer = brain.elo.link?.name
         looks = brain.looks() ?? Looks(creatures: [], colors: [])
@@ -58,6 +64,8 @@ import SwiftUI
         ear.level = { [weak self] in self?.level = $0 }
         warnings.act = { [weak self] in await self?.act($0, $1, $2) }
         warnings.begin()
+        warnings.week = { [weak self] in self?.ask("resumo da semana") }
+        mail.tell = { [weak self] in self?.arrived($0) }
         Casa.act = { [weak self] in await self?.act($0, $1, $2) }
         Casa.choose = { [weak self] id in _ = await self?.choose(id, onIsland: true) }
         Casa.listen = { [weak self] in self?.listen() }
@@ -132,6 +140,7 @@ import SwiftUI
         (reply, mood) = (got, .rest)
         pet(got.ok ? "feliz" : "triste")
         if got.camera == true { camera = true }
+        if let one = got.pick.flatMap(Pick.init) { pick = one }
         if let check = got.check { (scam, sayScam) = (check, spoken) }
         if spoken, aloud, got.check == nil { mouth.say(got.say) }
         if !things.timers.isEmpty { Task { await warnings.mayWarn(things.timers); refresh() } }
@@ -151,6 +160,27 @@ import SwiftUI
             heard = ""
             finish(got, spoken: false)
         }
+    }
+
+    // ---------- arquivos para o computador ----------
+    func deliver(_ files: [URL]) { deliver { files } }
+    func deliver(_ find: @escaping () async -> [URL]) {
+        stop()
+        (heard, reply) = ("", Reply(ok: true, say: "Mandando para o computador."))
+        Task { // fora de working: um pedido novo não interrompe o envio
+            let files = await find()
+            let got = await mail.send(files)
+            // As cópias das Fotos e as que outros apps deixaram já serviram.
+            for url in files where url.path.hasPrefix(URL.temporaryDirectory.path) || url.path.contains("/Documents/Inbox/") { try? FileManager.default.removeItem(at: url) }
+            arrived(got)
+        }
+    }
+
+    /// Não atropela quem está falando com ele.
+    private func arrived(_ got: Reply) {
+        pet(got.ok ? "feliz" : "triste")
+        guard mood == .rest else { return }
+        (heard, reply) = ("", got)
     }
 
     /// O veredito do É golpe?: em voz alta, se foi assim que a pessoa perguntou.
@@ -183,6 +213,7 @@ import SwiftUI
 
     // ---------- o Otto do computador ----------
     func open(_ url: URL) {
+        if url.isFileURL { return deliver([url]) }
         if url.host() == "falar" { return listen() }
         guard url.host() == "ligar" else { return }
         invite = Elo.Link(url)
@@ -285,7 +316,7 @@ import SwiftUI
             Tela(otto: otto)
                 .preferredColorScheme(.dark)
                 .onOpenURL { otto.open($0) }
-                .onChange(of: phase) { if phase == .active { otto.refresh(); otto.nudge(); if otto.rainy || otto.morning { otto.foresee() } } }
+                .onChange(of: phase) { otto.mail.watch(phase == .active); if phase == .active { otto.refresh(); otto.nudge(); if otto.rainy || otto.morning { otto.foresee() } } }
                 .task {
                     #if targetEnvironment(simulator)
                     // Para fotografar no simulador: -pede "timer de 10 minutos"
@@ -298,6 +329,7 @@ import SwiftUI
                         try? await Task.sleep(for: .seconds(1))
                         scene.keyWindow?.rootViewController?.present(UIActivityViewController(activityItems: [text], applicationActivities: nil), animated: true)
                     }
+                    if let path = UserDefaults.standard.string(forKey: "manda") { otto.deliver([URL(filePath: path)]) }
                     if let path = UserDefaults.standard.string(forKey: "nota"), let photo = try? Data(contentsOf: URL(filePath: path)) { otto.receipt([photo]) }
                     if let text = UserDefaults.standard.string(forKey: "pede") { for one in text.split(separator: "|") { otto.ask(String(one)); try? await Task.sleep(for: .seconds(1.5)) } }
                     #endif

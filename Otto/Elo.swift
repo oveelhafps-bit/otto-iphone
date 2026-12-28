@@ -49,7 +49,20 @@ import Network
         keep(new)
     }
 
+    private var last: Task<Void, Never>?
+
+    /// Um pedido por vez: o computador só aceita número que cresce, e dois juntos poderiam chegar trocados.
     func say(_ json: String) async throws -> String {
+        let before = last
+        let mine = Task { () throws -> String in
+            await before?.value
+            return try await talk(json)
+        }
+        last = Task { _ = try? await mine.value }
+        return try await mine.value
+    }
+
+    private func talk(_ json: String) async throws -> String {
         guard let link else { throw Trouble.away }
         let answer = try await send(json, link, patience: 2.5)
         // O computador pode mudar de endereço: ele conta os de agora em cada resposta.

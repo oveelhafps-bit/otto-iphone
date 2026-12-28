@@ -28,7 +28,9 @@ struct Tela: View {
         .onChange(of: otto.scam) { if otto.scam != nil { sheet = .scam } }
         .onChange(of: sheet) { if sheet != .scam { otto.scam = nil } }
         .onChange(of: otto.camera) { if otto.camera { sheet = nil } }
+        .onChange(of: otto.pick) { if otto.pick != nil { sheet = nil } }
         .modifier(FotoDaNota(otto: otto))
+        .modifier(Escolher(otto: otto))
         .onChange(of: otto.invite) { if otto.invite != nil { sheet = nil } }
         .alert("Ligar ao \(otto.invite?.name ?? "computador")?", isPresented: Binding { otto.invite != nil } set: { if !$0 { otto.invite = nil } }, presenting: otto.invite) { link in
             Button("Ligar") { otto.join(link) }
@@ -55,10 +57,12 @@ struct Tela: View {
 
     private var timers: some View {
         VStack(spacing: 8) {
+            if let going = otto.mail.going { NoCaminho(going: going) }
             ForEach(otto.things.timers.prefix(3)) { timer in TimerRow(timer: timer, otto: otto) }
         }
         .padding(.horizontal, 16)
         .animation(bounce, value: otto.things.timers.map(\.id))
+        .animation(bounce, value: otto.mail.going?.name)
     }
 
     private var ask: some View {

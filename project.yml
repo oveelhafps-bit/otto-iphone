@@ -36,6 +36,10 @@ targets:
         UIUserInterfaceStyle: Dark
         NSSupportsLiveActivities: true
         UIBackgroundModes: [fetch]
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        CFBundleDocumentTypes:
+          - { CFBundleTypeName: Qualquer arquivo, LSItemContentTypes: [public.data], LSHandlerRank: Alternate, CFBundleTypeRole: Viewer }
         BGTaskSchedulerPermittedIdentifiers: [br.otto.iphone.ceu]
         NSAlarmKitUsageDescription: Para os seus timers tocarem na hora, mesmo no silencioso.
         NSMicrophoneUsageDescription: O Otto ouve o seu pedido quando você o chama, e fecha o microfone quando você termina.
