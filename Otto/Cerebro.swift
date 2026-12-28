@@ -44,6 +44,11 @@ import JavaScriptCore
 
     func ask(_ text: String, spoken: Bool) async -> Reply { await reply { self.otto?.invokeMethod("ask", withArguments: [text, spoken, $0]) } }
     func choose(_ id: String) async -> Reply { await reply { self.otto?.invokeMethod("choose", withArguments: [id, $0]) } }
+    func test(_ company: String) async -> Verdict {
+        let json = await call { self.otto?.invokeMethod("test", withArguments: [company, $0]) }
+        return (try? JSONDecoder().decode(Verdict.self, from: Data(json.utf8))) ?? Verdict(ok: false, message: "O teste não terminou.")
+    }
+
     func act(_ name: String, _ value: [String: String]) async {
         let json = String(decoding: (try? JSONEncoder().encode(value)) ?? Data("{}".utf8), as: UTF8.self)
         _ = await call { self.otto?.invokeMethod("act", withArguments: [name, json, $0]) }
@@ -100,7 +105,13 @@ import JavaScriptCore
 
     private nonisolated static func answer(_ json: String, _ net: URLSession) async -> Answer {
         guard let ask = try? JSONDecoder().decode(Request.self, from: Data(json.utf8)), let url = URL(string: ask.url), url.scheme == "https" else { return Answer(error: "ERR_INVALID_URL") }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+        #if targetEnvironment(simulator)
+        // A prova põe uma IA de mentira no lugar das de verdade: -ia http://localhost:8123
+        let place = UserDefaults.standard.string(forKey: "ia").flatMap { URL(string: $0 + url.path) } ?? url
+        #else
+        let place = url
+        #endif
+        var request = URLRequest(url: place, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
         request.httpMethod = ask.method
         request.httpBody = ask.body.map { Data($0.utf8) }
         for (name, value) in ask.headers { request.setValue(value, forHTTPHeaderField: name) }
@@ -141,6 +152,8 @@ struct Files {
         } catch { return false }
     }
 }
+
+struct Verdict: Decodable { var ok: Bool; var message: String }
 
 struct Reply: Decodable {
     var ok: Bool

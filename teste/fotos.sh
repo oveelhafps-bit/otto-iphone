@@ -1,6 +1,10 @@
 #!/bin/bash
 # Abre o app no simulador, pede algumas coisas e fotografa a tela e a ilha.
 set -x
+# Só nesta cópia, depois de o Otto.ipa estar pronto: o simulador pode falar com a IA de mentira.
+sed -i '' 's/^        CFBundleDisplayName: Otto$/&\
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true }/' project.yml && xcodegen generate
+python3 teste/ia.py >> sai/ia.txt 2>&1 &
 xcodebuild -project Otto.xcodeproj -scheme Otto -configuration Debug -sdk iphonesimulator -derivedDataPath "$RUNNER_TEMP/s" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error:|BUILD"
 APP="$RUNNER_TEMP/s/Build/Products/Debug-iphonesimulator/Otto.app"
 ID=$(xcrun simctl list devices available | grep "iPhone 17 Pro Max" | head -1 | grep -oE '[0-9A-F-]{36}')

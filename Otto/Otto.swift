@@ -11,6 +11,7 @@ import SwiftUI
     private(set) var heard = ""
     private(set) var reply: Reply?
     private(set) var level = 0.0
+    private(set) var slow = false // está pensando há mais tempo do que o normal
     let looks: Looks
     var pet: (String) -> Void = { _ in } // um gesto do bicho, em bicho/vivo.js
 
@@ -35,7 +36,11 @@ import SwiftUI
             guard let url = URL(string: app) else { return }
             UIApplication.shared.open(url) { ok in if !ok, let url = URL(string: site) { UIApplication.shared.open(url) } }
         }
+        #if targetEnvironment(simulator)
+        if UserDefaults.standard.string(forKey: "ia") != nil { brain.keys(["gemini": "de-mentira", "groq": "de-mentira"]) } else { brain.keys(Chaves.all()) }
+        #else
         brain.keys(Chaves.all())
+        #endif
         ear.heard = { [weak self] in self?.heard = $0 }
         ear.level = { [weak self] in self?.level = $0 }
         warnings.act = { [weak self] in await self?.act($0, $1, $2) }
@@ -87,8 +92,18 @@ import SwiftUI
     }
 
     private func answer(_ text: String, spoken: Bool) async {
-        (heard, reply, mood) = (text, nil, .thinking)
-        let got = await brain.ask(text, spoken: spoken)
+        (heard, reply, mood, slow) = (text, nil, .thinking, false)
+        // Aconteça o que acontecer com a resposta, ele não fica pensando para sempre.
+        let watch = Task {
+            try await Task.sleep(for: .seconds(6))
+            slow = true
+            try await Task.sleep(for: .seconds(49))
+            working?.cancel()
+            brain.stop()
+            finish(Reply(ok: false, say: "Isso demorou demais, então parei. Tente de novo."), spoken: spoken)
+        }
+        let got = await withTaskCancellationHandler { await brain.ask(text, spoken: spoken) } onCancel: { watch.cancel() }
+        watch.cancel()
         if Task.isCancelled { return }
         finish(got, spoken: spoken)
     }
@@ -125,6 +140,8 @@ import SwiftUI
         if name == "pause", !things.timers.contains(where: { $0.id == id }) { await warnings.close(id) }
         await settle()
     }
+
+    func test(_ company: String) async -> Verdict { await brain.test(company) }
 
     func save(_ key: String, for company: String) -> Bool {
         let ok = Chaves.save(company, key)

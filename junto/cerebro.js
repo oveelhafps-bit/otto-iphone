@@ -13673,7 +13673,7 @@ Se ela disser outra coisa agora, vale o que ela diz agora.
   var require_assistente = __commonJS({
     "cerebro/assistente.js"(exports, module) {
       "use strict";
-      var { sendChat, isBrief } = require_chat();
+      var { sendChat, testChat, isBrief } = require_chat();
       var { Notice, classify } = require_key();
       var { provider, freeOnly, modelOf, looksLikeKey } = require_providers();
       var { TOOLS, createRunner } = require_tools();
@@ -13683,6 +13683,10 @@ Se ela disser outra coisa agora, vale o que ela diz agora.
       var IDLE = 30 * 6e4;
       var KEEP = 16;
       var FINAL = /* @__PURE__ */ new Set(["aborted", "refused"]);
+      var PATIENCE = 15e3;
+      var ALL = 45e3;
+      var NAP = 10 * 6e4;
+      var SLOW = "As IAs demoraram demais para responder. Tente de novo daqui a pouco.";
       var SYSTEM = `Você é o Otto, o assistente que vive na Ilha Dinâmica do iPhone da pessoa.
 Suas respostas aparecem num espaço pequeno e são lidas em voz alta: responda direto, em uma a três frases curtas, em texto simples, sem Markdown, listas nem endereços, na língua da pessoa.
 Use as ferramentas para timers e lembretes, gastos, notas, previsão do tempo e para lembrar da pessoa. Só faça o que foi pedido, confirme em uma frase, e nunca diga que fez o que nenhuma ferramenta fez.
@@ -13719,6 +13723,8 @@ Cada mensagem começa com a data e a hora locais; use-as para calcular horários
           if (looksLikeKey(text)) throw new Notice("Isso é uma chave. Ela vai nos ajustes, não na conversa.", "key-in-chat");
           if (this.now() - this.at > IDLE) this.reset();
           const { dropped } = this;
+          const { signal } = this.quit = new AbortController();
+          const until = this.now() + ALL;
           const asked = { said: text, doubtful: false, pasted: false, turn: {} };
           const messages = [...this.messages, { role: "user", content: [{ type: "text", text: `[${stamp(this.now())}${spoken ? ", mensagem falada" : ""}]` }, { type: "text", text }] }];
           const known = this.memory?.text?.(1200);
@@ -13728,7 +13734,7 @@ ${known}` : SYSTEM;
           const team = this.ready();
           let [ai] = team;
           for (let step = 0; step < STEPS; step++) {
-            const reply = await this.send(team, { system, messages, tools }, onText, (one) => ai = one);
+            const reply = await this.send(team, { system, messages, tools }, onText, (one) => ai = one, { signal, until });
             if (dropped !== this.dropped) throw new DOMException("", "AbortError");
             if (reply.stop_reason === "refusal") throw new Notice("Com isso eu não posso ajudar.", "refused");
             if (reply.content.length) messages.push({ role: "assistant", content: reply.content });
@@ -13756,20 +13762,46 @@ ${known}` : SYSTEM;
             return { content: err.message, is_error: true };
           }
         }
+        /** A pessoa desistiu: fecha o pedido que está no ar. */
+        stop() {
+          this.dropped++;
+          this.quit?.abort();
+        }
+        /** Uma pergunta bem pequena para a IA desta chave. */
+        async test(id) {
+          const ai = this.team.find((one) => one.id === id);
+          if (!ai) return { ok: false, message: "Esta chave não está guardada." };
+          const began = this.now();
+          const { ok, message } = await testChat({ ...ai, resting: /* @__PURE__ */ new Map() }, { fetch: this.fetch, silence: PATIENCE });
+          const seconds = Math.max(1, Math.round((this.now() - began) / 1e3));
+          if (ok) ai.until = 0;
+          return { ok, message: ok ? `Funcionando. Respondeu em ${seconds} s.` : message };
+        }
         /** Pergunta a um por vez, na fila. Depois que alguém começou a responder, a conversa é dele. */
-        async send(team, request, onText, chose) {
+        async send(team, request, onText, chose, { signal, until }) {
           let first;
+          let again = true;
           while (team.length) {
             const [ai] = team;
+            const left = until - this.now();
+            if (left < 2e3) throw first ?? new Notice(SLOW, "slow");
             try {
-              const reply = await sendChat(ai, request, onText, { fetch: this.fetch, alone: team.length === 1, spare: true });
+              const reply = await sendChat(ai, request, onText, { fetch: this.fetch, signal, silence: Math.min(PATIENCE, left), spare: true });
               chose(ai);
               return reply;
             } catch (err) {
-              const why = classify(err, modelOf(ai), ai);
-              first ??= why;
-              if (FINAL.has(why.code) || team.length === 1) throw new Notice(first.message, first.code);
-              if (!isBrief(err)) ai.until = this.now() + (why.retryAfter ? why.retryAfter * 1e3 : 30 * 6e4);
+              const model = modelOf(ai);
+              const why = err.silent ? { code: "slow", message: SLOW } : classify(err, model, ai);
+              first ??= new Notice(why.message, why.code);
+              if (err.silent) ai.resting.set(model.id, this.now() + NAP);
+              else if (team.length === 1 && again && isBrief(err)) {
+                again = false;
+                await new Promise((done) => setTimeout(done, (err.retryAfter ?? 0.8) * 1e3));
+                continue;
+              }
+              if (err.silent && team.length === 1 && !(ai.resting.get(modelOf(ai).id) > this.now())) continue;
+              if (FINAL.has(why.code) || team.length === 1) throw first;
+              if (!isBrief(err)) ai.until = this.now() + (why.retryAfter ? why.retryAfter * 1e3 : err.silent ? NAP : 30 * 6e4);
               team.shift();
             }
           }
@@ -13980,7 +14012,9 @@ ${known}` : SYSTEM;
             }).then(() => (tell(), done("")));
           },
           /** Desiste da resposta que está vindo. */
-          stop: () => void assistant.dropped++,
+          stop: () => assistant.stop(),
+          /** A chave desta empresa responde? */
+          test: (id, done) => void assistant.test(id).catch((err) => ({ ok: false, message: err.message })).then((result) => done(JSON.stringify(result))),
           state: () => JSON.stringify(state()),
           looks: () => JSON.stringify({ creatures: Object.entries(CREATURES).map(([id, { name }]) => ({ id, name })), colors: Object.entries(COLORS).map(([id, { name, body }]) => ({ id, name, body })) })
         };

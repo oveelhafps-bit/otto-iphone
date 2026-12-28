@@ -11,9 +11,9 @@ import XCTest
         add(shot)
     }
 
-    private func ask(_ text: String) {
+    private func ask(_ text: String, _ more: [String] = []) {
         app.terminate()
-        app.launchArguments = ["-pede", text]
+        app.launchArguments = ["-pede", text] + more
         app.launch()
     }
 
@@ -27,6 +27,21 @@ import XCTest
             XCUIDevice.shared.press(.home)
             sleep(2)
         }
+    }
+
+    /// Com a IA de mentira de teste/ia.py: a primeira nunca responde, a segunda responde, e "silêncio" cala todas.
+    func testAnswer() {
+        continueAfterFailure = true
+        let fake = ["-ia", "http://localhost:8123"]
+        ask("por que o céu é azul", fake)
+        XCTAssertTrue(app.buttons["Parar"].waitForExistence(timeout: 12), "Não avisou que está demorando")
+        photo("j-demorando")
+        XCTAssertTrue(app.staticTexts["Por causa da luz do sol."].waitForExistence(timeout: 20), "A segunda IA não assumiu")
+        photo("k-respondeu")
+        ask("por que existe silêncio", fake)
+        let gave = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'demor' AND label CONTAINS 'Tente de novo'")).firstMatch
+        XCTAssertTrue(gave.waitForExistence(timeout: 58), "Ficou pensando para sempre")
+        photo("l-desistiu")
     }
 
     func testIsland() {

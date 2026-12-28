@@ -106,15 +106,23 @@ private struct KeyRow: View {
     @State private var key = ""
     @State private var saved = false
     @State private var failed = false
+    @State private var testing = false
+    @State private var verdict: Verdict?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(company.name)
                 Spacer()
-                if saved { Button("Tirar") { _ = otto.save("", for: company.id); saved = false }.foregroundStyle(.red) } else { Link("Pegar uma", destination: company.page) }
+                if saved { Button("Tirar") { _ = otto.save("", for: company.id); (saved, verdict) = (false, nil) }.foregroundStyle(.red) } else { Link("Pegar uma", destination: company.page) }
             }
-            if saved { Text("Guardada").font(.footnote).foregroundStyle(.secondary) } else {
+            if saved {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(testing ? "Testando" : verdict?.message ?? "Guardada").font(.footnote).foregroundStyle(verdict?.ok == false && !testing ? .red : .secondary)
+                    Spacer()
+                    Button("Testar", action: test).disabled(testing)
+                }
+            } else {
                 SecureField("Cole a chave aqui", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done).onSubmit(save).onChange(of: key) { if key.count > 30 { save() } }
                 if failed { Text("O iPhone não guardou a chave. Tente de novo.").font(.footnote).foregroundStyle(.red) }
             }
@@ -127,6 +135,14 @@ private struct KeyRow: View {
         guard key.count > 10 else { return }
         failed = !otto.save(key, for: company.id)
         saved = !failed
-        if saved { key = "" }
+        if saved { key = ""; test() }
+    }
+
+    private func test() {
+        testing = true
+        Task {
+            verdict = await otto.test(company.id)
+            testing = false
+        }
     }
 }

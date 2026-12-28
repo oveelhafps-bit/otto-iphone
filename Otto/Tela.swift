@@ -88,7 +88,8 @@ private struct Ilha: View {
                 Wave(level: otto.level)
             } else if otto.mood == .thinking {
                 Text(otto.heard).font(.system(size: 15, design: .rounded)).foregroundStyle(.white.opacity(0.6)).lineLimit(2)
-                Text("Pensando").font(.system(size: 22, weight: .semibold, design: .rounded))
+                Text(otto.slow ? "Está demorando, mas sigo tentando" : "Pensando").font(.system(size: 22, weight: .semibold, design: .rounded))
+                if otto.slow { Button { otto.stop() } label: { Chip(text: "Parar") } }
             } else if let reply = otto.reply {
                 if !otto.heard.isEmpty { Text(otto.heard).font(.system(size: 15, design: .rounded)).foregroundStyle(.white.opacity(0.6)).lineLimit(2) }
                 ViewThatFits(in: .vertical) {
@@ -113,6 +114,7 @@ private struct Ilha: View {
         .padding(.top, 12)
         .animation(bounce, value: otto.mood)
         .animation(bounce, value: otto.heard)
+        .animation(bounce, value: otto.slow)
         .animation(bounce, value: otto.reply?.say)
     }
 
