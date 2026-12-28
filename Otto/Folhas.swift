@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 private func reais(_ cents: Int) -> String { (Double(cents) / 100).formatted(.currency(code: "BRL").locale(Locale(identifier: "pt_BR"))) }
@@ -46,6 +47,39 @@ struct Coisas: View {
     private func remove(_ action: String, _ ids: [String]) { Task { for id in ids { await otto.act(action, id) } } }
 }
 
+/// "Isso é golpe?" pedido aqui no app: o que veio na frase, o que está copiado, ou um print escolhido.
+struct Conferir: View {
+    let otto: Otto
+    @State private var golpe = Golpe()
+    @State private var print: PhotosPickerItem?
+    @State private var source = Golpe.Source.nothing
+    @Environment(\.openURL) private var open
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if source == .nothing {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("O que eu confiro?").font(.system(size: 26, weight: .bold, design: .rounded))
+                    Text("Copie a mensagem ou o link, ou escolha um print. Em qualquer app, Compartilhar e É golpe? também funciona.").foregroundStyle(.secondary)
+                    PasteButton(payloadType: String.self) { texts in if let text = texts.first { Task { @MainActor in source = .text(text) } } }.tint(.white).foregroundStyle(.black).buttonBorderShape(.capsule)
+                }
+                .padding(24)
+            } else {
+                GolpeView(golpe: golpe, help: { open(URL(string: GolpePage.site.absoluteString + "#cai")!) }, again: check)
+            }
+            PhotosPicker(selection: $print, matching: .images) { Chip(text: source == .nothing ? "Escolher um print" : "Conferir um print") }.buttonStyle(.plain).padding(24)
+            Spacer(minLength: 0)
+        }
+        .fontDesign(.rounded)
+        .padding(.top, 20)
+        .task { if let text = otto.scam, !text.isEmpty { source = .text(text) } }
+        .onChange(of: source) { check() }
+        .onChange(of: print) { Task { if let data = try? await print?.loadTransferable(type: Data.self) { source = .image(data) } } }
+    }
+
+    private func check() { golpe.check(source) { otto.tell($0) } }
+}
+
 struct Ajustes: View {
     @Bindable var otto: Otto
     var body: some View {
@@ -92,6 +126,7 @@ struct Ajustes: View {
             Section("Chamar sem abrir o app") {
                 Text("Botão de Ação: Ajustes do iPhone, Botão de Ação, Atalho, Falar com o Otto.")
                 Text("Siri: diga “Pedir ao Otto”.")
+                Text("Mensagem estranha: em qualquer app, toque em Compartilhar e em É golpe?.")
             }
         }
         .fontDesign(.rounded)

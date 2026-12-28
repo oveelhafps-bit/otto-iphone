@@ -12,6 +12,7 @@ import SwiftUI
     private(set) var reply: Reply?
     private(set) var level = 0.0
     private(set) var computer: String? // o nome do computador ligado
+    var scam: String? // o que conferir no É golpe?; vazio: ele pergunta o quê
     var invite: Elo.Link? // o código que a câmera leu, esperando o sim da pessoa
     private(set) var slow = false // está pensando há mais tempo do que o normal
     let looks: Looks
@@ -26,6 +27,7 @@ import SwiftUI
     @ObservationIgnored private let ear = Escuta()
     @ObservationIgnored private let mouth = Fala()
     @ObservationIgnored private let warnings = Avisos()
+    @ObservationIgnored private var sayScam = false
     @ObservationIgnored private var working: Task<Void, Never>?
     @ObservationIgnored private var syncing: Task<Void, Never>?
 
@@ -121,8 +123,18 @@ import SwiftUI
     private func finish(_ got: Reply, spoken: Bool) {
         (reply, mood) = (got, .rest)
         pet(got.ok ? "feliz" : "triste")
-        if spoken, aloud { mouth.say(got.say) }
+        if let check = got.check { (scam, sayScam) = (check, spoken) }
+        if spoken, aloud, got.check == nil { mouth.say(got.say) }
         if !things.timers.isEmpty { Task { await warnings.mayWarn(things.timers); refresh() } }
+    }
+
+    /// O veredito do É golpe?: em voz alta, se foi assim que a pessoa perguntou.
+    func tell(_ sentence: Sentence) {
+        let say = [sentence.title, sentence.line, sentence.question?.ask].compactMap { $0 }.joined(separator: " ")
+        reply = Reply(ok: true, say: say)
+        pet(sentence.bad ? "surpreso" : "feliz")
+        if sayScam, aloud { mouth.say(say) }
+        sayScam = false
     }
 
     /// Pela Siri, sem abrir o app. A resposta fica na ilha.
@@ -227,6 +239,11 @@ import SwiftUI
                     if let text = UserDefaults.standard.string(forKey: "liga"), let url = URL(string: text) {
                         otto.open(url)
                         if UserDefaults.standard.bool(forKey: "aceita"), let link = otto.invite { otto.invite = nil; otto.join(link); try? await Task.sleep(for: .seconds(4)) }
+                    }
+                    // A folha de compartilhar com uma mensagem, para a prova tocar em "É golpe?".
+                    if let text = UserDefaults.standard.string(forKey: "compartilha"), let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
+                        try? await Task.sleep(for: .seconds(1))
+                        scene.keyWindow?.rootViewController?.present(UIActivityViewController(activityItems: [text], applicationActivities: nil), animated: true)
                     }
                     if let text = UserDefaults.standard.string(forKey: "pede") { for one in text.split(separator: "|") { otto.ask(String(one)); try? await Task.sleep(for: .seconds(1.5)) } }
                     #endif

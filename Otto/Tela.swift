@@ -10,7 +10,7 @@ struct Tela: View {
     @State private var typed = ""
     @State private var sheet: Page?
     @FocusState private var typing: Bool
-    enum Page: String, Identifiable { case things, settings; var id: String { rawValue } }
+    enum Page: String, Identifiable { case things, settings, scam; var id: String { rawValue } }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -25,13 +25,22 @@ struct Tela: View {
             .padding(.bottom, 10)
             Ilha(otto: otto, chosen: { otto.ask($0) }).ignoresSafeArea(.container, edges: .top)
         }
+        .onChange(of: otto.scam) { if otto.scam != nil { sheet = .scam } }
+        .onChange(of: sheet) { if sheet != .scam { otto.scam = nil } }
         .onChange(of: otto.invite) { if otto.invite != nil { sheet = nil } }
         .alert("Ligar ao \(otto.invite?.name ?? "computador")?", isPresented: Binding { otto.invite != nil } set: { if !$0 { otto.invite = nil } }, presenting: otto.invite) { link in
             Button("Ligar") { otto.join(link) }
             Button("Cancelar", role: .cancel) {}
         } message: { _ in Text("Só ligue se este código está agora na tela do seu computador. O Otto de lá vai receber seus pedidos e seus gastos.") }
         .sheet(item: $sheet) { page in
-            Group { if page == .things { Coisas(otto: otto) } else { Ajustes(otto: otto) } }.presentationDetents([.large]).presentationDragIndicator(.visible)
+            Group {
+                switch page {
+                case .things: Coisas(otto: otto)
+                case .settings: Ajustes(otto: otto)
+                case .scam: Conferir(otto: otto)
+                }
+            }
+            .presentationDetents([.large]).presentationDragIndicator(.visible)
         }
         .task { if UserDefaults.standard.string(forKey: "folha") != nil { sheet = Page(rawValue: UserDefaults.standard.string(forKey: "folha")!) } }
     }
@@ -132,16 +141,6 @@ private struct Ilha: View {
     }
 }
 
-private struct Chip: View {
-    let text: String
-    var strong = false
-    var body: some View {
-        Text(text).font(.system(size: 15, weight: .semibold, design: .rounded)).padding(.horizontal, 16).frame(height: 40)
-            .foregroundStyle(strong ? .black : .white)
-            .background(strong ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(0.16)), in: .capsule)
-    }
-}
-
 private struct Wave: View {
     let level: Double
     var body: some View {
@@ -155,26 +154,6 @@ private struct Wave: View {
             .frame(height: 32)
         }
         .accessibilityHidden(true)
-    }
-}
-
-/// Botões em linha, que passam para a de baixo quando não cabem.
-private struct Flow: Layout {
-    var gap: CGFloat = 8
-    private func places(_ width: CGFloat, _ views: Subviews) -> ([CGPoint], CGSize) {
-        var (x, y, row, wide): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
-        let points = views.map { view in
-            let size = view.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > width { (x, y, row) = (0, y + row + gap, 0) }
-            defer { x += size.width + gap; row = max(row, size.height); wide = max(wide, x - gap) }
-            return CGPoint(x: x, y: y)
-        }
-        return (points, CGSize(width: wide, height: y + row))
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize { places(proposal.width ?? .infinity, subviews).1 }
-    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
-        for (view, at) in zip(subviews, places(bounds.width, subviews).0) { view.place(at: CGPoint(x: bounds.minX + at.x, y: bounds.minY + at.y), proposal: .unspecified) }
     }
 }
 

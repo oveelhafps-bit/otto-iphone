@@ -181,6 +181,7 @@ struct Reply: Decodable {
     var by: String?
     var buttons: [NaIlha.Choice] = []
     var spent = false
+    var check: String? // conferir isto no É golpe?
 
     init(ok: Bool, say: String) { (self.ok, self.say) = (ok, say) }
 }

@@ -44,6 +44,26 @@ import XCTest
         photo("l-desistiu")
     }
 
+    /// O É golpe? dentro do app e na folha de compartilhar, com o site de verdade.
+    func testScam() {
+        continueAfterFailure = true
+        let message = "Parabéns! Você ganhou um iPhone 17. Clique em http://premio-apple.top/resgate e pague a taxa de R$ 19,90 por Pix"
+        ask("é golpe? " + message)
+        XCTAssertTrue(app.staticTexts["É golpe."].waitForExistence(timeout: 40), "O app não deu o veredito")
+        sleep(1)
+        photo("m-golpe")
+        app.terminate()
+        app.launchArguments = ["-compartilha", message]
+        app.launch()
+        sleep(4)
+        photo("n-compartilhar")
+        let mine = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'É golpe?'")).firstMatch
+        XCTAssertTrue(mine.waitForExistence(timeout: 8), "O É golpe? não apareceu na folha")
+        if mine.exists { mine.tap() }
+        XCTAssertTrue(app.staticTexts["É golpe."].waitForExistence(timeout: 40), "A folha não deu o veredito")
+        photo("o-folha-golpe")
+    }
+
     func testIsland() {
         continueAfterFailure = true
         ask("vira um gato|fica rosa")

@@ -116,7 +116,8 @@
         constructor(text) {
           const [, protocol, host, rest] = /^([a-z][a-z\d+.-]*:)\/\/([^/?#\s]+)([^\s]*)$/i.exec(text) ?? [];
           if (!protocol) throw new TypeError("Invalid URL");
-          Object.assign(this, { protocol: protocol.toLowerCase(), hostname: host.replace(/^.*@/, "").replace(/:\d+$/, "").toLowerCase(), href: `${protocol.toLowerCase()}//${host}${rest || "/"}` });
+          const place = host.replace(/^.*@/, "").toLowerCase();
+          Object.assign(this, { protocol: protocol.toLowerCase(), hostname: place.replace(/:\d+$/, ""), origin: `${protocol.toLowerCase()}//${place}`, username: host.includes("@") ? host.replace(/[:@].*$/, "") || "@" : "", href: `${protocol.toLowerCase()}//${host}${rest || "/"}` });
         }
       });
       missing("process", { env: {}, platform: "ios" });
@@ -2742,6 +2743,251 @@
         return spelled(text, flat);
       }
       module.exports = { Weather, wantsWeather, parseForecast, placeOf, choosePlace, cityIn };
+    }
+  });
+
+  // ../src/main/world.js
+  var require_world = __commonJS({
+    "../src/main/world.js"(exports, module) {
+      "use strict";
+      var { plain, readNumber } = require_parser();
+      var RATES = "https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata";
+      var NEWS = "https://agenciabrasil.ebc.com.br";
+      var WAIT_MS = 7e3;
+      var FRESH_MS = 5 * 6e4;
+      var MAX_BYTES = 1e6;
+      var DAY = 24 * 36e5;
+      var SHOWN = 5;
+      var ALOUD = 3;
+      var COINS = [
+        { code: "USD", say: "dolar(?:es)?(?: americanos?| comercial)?", name: "dólar", many: "dólares", the: "O" },
+        { code: "EUR", say: "euros?", name: "euro", many: "euros", the: "O" },
+        { code: "GBP", say: "libras?(?: esterlinas?)?", name: "libra", many: "libras", the: "A" },
+        { code: "JPY", say: "ienes?", name: "iene", many: "ienes", the: "O" },
+        { code: "CHF", say: "francos? suicos?", name: "franco suíço", many: "francos suíços", the: "O" },
+        { code: "CAD", say: "dolar(?:es)? canadenses?", name: "dólar canadense", many: "dólares canadenses", the: "O" },
+        { code: "AUD", say: "dolar(?:es)? australianos?", name: "dólar australiano", many: "dólares australianos", the: "O" }
+      ];
+      var COIN = `(?<coin>${COINS.map(({ say }) => say).join("|")})`;
+      var NOW = "(?: (?:hoje|agora|neste momento|no momento|de hoje|do dia))?";
+      var HEAD = /^(?:(?:oi|ei|opa|otto|oto|ok|por favor|(?:me )?(?:diz|diga|fala|fale|conta|mostra)|(?:voce )?sabe|(?:eu )?quero saber|e) )+/;
+      var PRICE = [
+        new RegExp(`^(?:(?:quanto|como|qual|a quanto)(?: (?:que|e|esta|ta|custa|vale|anda|fica|foi))* )?(?:(?:custando|valendo|cotado) )?(?:(?:o|a) )?(?:(?:preco|valor|cotacao) d[oa] )?${COIN}${NOW}(?: (?:esta|ta|em reais))?$`),
+        new RegExp(`^(?:(?:o|a) )?${COIN} (?:subiu|caiu|baixou|aumentou)(?: ou (?:subiu|caiu|baixou|aumentou))?${NOW}$`)
+      ];
+      var AMOUNT = "(?<amount>\\d[\\d.,]*(?: mil)?|[a-z]+(?: [a-z]+){0,7}?)";
+      var ASK = "(?<ask>(?:quanto|qual)(?: (?:que|e|sao|da|dao|vale|valem|custa|custam|fica|ficam|seria|seriam))*(?: em reais)?|convert(?:e|a|er)|calcul(?:a|e|ar)|troc(?:a|ar))";
+      var INTO = new RegExp(`^(?:${ASK} )?${AMOUNT} ${COIN}(?<real> (?:em|para|pra) (?:reais|real)| (?:da|dao|sao|vale|valem) quantos? (?:reais|em reais))?${NOW}$`);
+      var BACK = new RegExp(`^(?:${ASK} )?${AMOUNT} (?:reais|real|conto|pila) (?:em|para|pra|da quantos?|dao quantos?|sao quantos?) ${COIN}${NOW}$`);
+      function amountOf(text) {
+        const digits = text.match(/^(\d[\d.,]*)( mil)?$/);
+        if (digits) {
+          const raw = digits[1].replace(/[.,]$/, "");
+          const whole = /^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(raw) ? raw.replace(/\./g, "") : raw;
+          const value = /^\d+(?:[.,]\d+)?$/.test(whole) ? Number(whole.replace(",", ".")) * (digits[2] ? 1e3 : 1) : NaN;
+          return value > 0 && value < 1e12 ? value : null;
+        }
+        const words = text.split(" ");
+        const read = readNumber(words);
+        return read && read.end === words.length && read.value > 0 ? read.value : null;
+      }
+      function wantsRate(text) {
+        const flat = plain(String(text).normalize("NFC")).replace(/[^a-z0-9., ]+/g, " ").replace(/[.,]+(?= |$)/g, "").replace(/\s+/g, " ").trim();
+        if (!flat || flat.length > 100) return null;
+        const codeOf = (said) => COINS.find(({ say }) => new RegExp(`^(?:${say})$`).test(said)).code;
+        for (const said of /* @__PURE__ */ new Set([flat, flat.replace(HEAD, "")])) {
+          for (const [pattern, back] of [[BACK, true], [INTO, false]]) {
+            const m2 = said.match(pattern);
+            const amount = m2 && amountOf(m2.groups.amount);
+            if (!amount || !(m2.groups.ask || back || m2.groups.real)) continue;
+            return amount === 1 && !back ? { type: "rate", coin: codeOf(m2.groups.coin) } : { type: "rate", coin: codeOf(m2.groups.coin), amount, ...back && { back } };
+          }
+          const m = PRICE.map((pattern) => said.match(pattern)).find(Boolean);
+          if (m) return { type: "rate", coin: codeOf(m.groups.coin) };
+        }
+        return null;
+      }
+      var TOPICS = [
+        ["economia", "economia|mercado financeiro", "de economia"],
+        ["esportes", "esportes?", "de esporte"],
+        ["politica", "politica", "de política"],
+        ["saude", "saude", "de saúde"],
+        ["internacional", "mundo|internacional|internacionais|exterior|fora do brasil", "do mundo"],
+        ["educacao", "educacao|enem", "de educação"],
+        ["justica", "justica", "de justiça"],
+        ["cultura", "cultura", "de cultura"]
+      ];
+      var topicOf = (about) => TOPICS.find(([, say]) => new RegExp(`^(?:(?:o|a|os|as) )?(?:${say})$`).test(plain(about.normalize("NFC")).trim()))?.[0] ?? null;
+      var NAMED = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+      var point = (n) => n > 0 && n <= 1114111 && !(n >= 55296 && n < 57344) ? String.fromCodePoint(n) : "";
+      var decode = (text) => text.replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|(\w{2,6}));/gi, (all, ten, hex, name) => ten ? point(Number(ten)) : hex ? point(parseInt(hex, 16)) : NAMED[name.toLowerCase()] ?? all);
+      var tidy = (text, most) => decode(text.replace(/^\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*$/, "$1")).replace(/<[^>]*>/g, "").replace(new RegExp("\\p{C}", "gu"), " ").replace(/\s+/g, " ").trim().slice(0, most);
+      function headlines(xml) {
+        const found = [];
+        for (const [, item] of xml.matchAll(/<item>([\s\S]*?)<\/item>/g)) {
+          const read = (tag) => item.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`))?.[1] ?? "";
+          const title = tidy(read("title"), 160);
+          const at = Date.parse(tidy(read("pubDate"), 60));
+          let url;
+          try {
+            url = new URL(tidy(read("link"), 500));
+          } catch {
+            continue;
+          }
+          if (!title || !Number.isFinite(at) || url.origin !== NEWS || url.username) continue;
+          if (!found.some((other) => other.title === title)) found.push({ title, url: url.href, at });
+        }
+        return found.sort((a, b) => b.at - a.at);
+      }
+      var money = (value, digits = 2) => `R$ ${value.toLocaleString("pt-BR", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+      var count = (value) => value.toLocaleString("pt-BR", { minimumFractionDigits: Number.isInteger(value) ? 0 : 2, maximumFractionDigits: 2 });
+      var WEEK = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
+      var brasilia = (at) => new Date(at - 3 * 36e5).toISOString();
+      function latest(data) {
+        if (!Array.isArray(data?.value)) throw new Error("resposta estranha");
+        const all = data.value.map((row) => ({ value: row?.cotacaoVenda, stamp: String(row?.dataHoraCotacao) })).filter(({ value: value2, stamp: stamp2 }) => Number.isFinite(value2) && value2 > 0 && value2 < 1e4 && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(stamp2)).sort((a, b) => a.stamp < b.stamp ? 1 : -1);
+        if (!all.length) throw new Error("sem cotação");
+        const [{ value, stamp }] = all;
+        const day = stamp.slice(0, 10);
+        return { value, day, time: `${Number(stamp.slice(11, 13))}h${stamp.slice(14, 16)}`, before: all.find((other) => other.stamp.slice(0, 10) < day)?.value ?? null };
+      }
+      var World = class {
+        /**
+         * @param fetch  o do Electron ou o do Node
+         */
+        constructor({ fetch, now = Date.now }) {
+          Object.assign(this, { fetch, now });
+          this.kept = /* @__PURE__ */ new Map();
+        }
+        /** @returns {{ say, title, text }}  lança se o Banco Central não respondeu */
+        async rate({ coin: code, amount, back }) {
+          const coin = COINS.find((each) => each.code === code);
+          const day = (at) => brasilia(at).slice(0, 10).replace(/^(\d+)-(\d+)-(\d+)$/, "$2-$3-$1");
+          const url = `${RATES}/CotacaoMoedaPeriodo(moeda=@m,dataInicial=@a,dataFinalCotacao=@b)?@m='${coin.code}'&@a='${day(this.now() - 12 * DAY)}'&@b='${day(this.now())}'&$format=json&$select=cotacaoVenda,dataHoraCotacao`;
+          const told = latest(await this.read(url, JSON.parse));
+          const age = Math.round((Date.parse(brasilia(this.now()).slice(0, 10)) - Date.parse(told.day)) / DAY);
+          const when = age <= 0 ? `das ${told.time} de hoje` : age === 1 ? "de ontem" : `de ${WEEK[new Date(told.day).getUTCDay()]}, dia ${Number(told.day.slice(8))}`;
+          const source = `cotação do Banco Central ${when}`;
+          if (amount) {
+            const got = back ? amount / told.value : amount * told.value;
+            const [from, to] = back ? [money(amount, Number.isInteger(amount) ? 0 : 2), `${count(Math.round(got * 100) / 100)} ${got === 1 ? coin.name : coin.many}`] : [`${count(amount)} ${coin.many}`, money(got)];
+            return { say: `${from} dão ${to}, pela ${source}.`, title: to, text: `${from}, pela ${source}. Sem imposto nem taxa.` };
+          }
+          const price = money(told.value, told.value < 1 ? 4 : 2);
+          const turn = told.before ? Math.round((told.value / told.before - 1) * 1e3) / 10 : null;
+          const move = turn === null ? "" : turn === 0 ? "Está igual ao dia útil anterior." : `${turn > 0 ? "Subiu" : "Caiu"} ${Math.abs(turn).toLocaleString("pt-BR")}% em relação ao dia útil anterior.`;
+          return { say: `${coin.the} ${coin.name} está em ${price}, pela ${source}.${move && ` ${move}`}`, title: `${coin.name[0].toUpperCase()}${coin.name.slice(1)} ${price}`, text: [`${source[0].toUpperCase()}${source.slice(1)}.`, move].filter(Boolean).join(" ") };
+        }
+        /** @returns {{ say, aloud, rows }}  lança se a agência não respondeu ou não tem nada desta semana */
+        async news({ topic = null } = {}) {
+          const url = `${NEWS}/rss/${TOPICS.some(([id]) => id === topic) ? topic : "ultimasnoticias"}/feed.xml`;
+          const all = (await this.read(url, headlines)).filter(({ at }) => this.now() - at < 7 * DAY).slice(0, SHOWN);
+          if (!all.length) throw new Error("sem notícia nova");
+          const about = TOPICS.find(([id]) => id === topic)?.[2];
+          const when = (at) => {
+            const minutes = Math.max(1, Math.round((this.now() - at) / 6e4));
+            if (minutes < 60) return `há ${minutes} min`;
+            if (minutes < 12 * 60) return `há ${Math.round(minutes / 60)} h`;
+            const days = Math.round((Date.parse(brasilia(this.now()).slice(0, 10)) - Date.parse(brasilia(at).slice(0, 10))) / DAY);
+            return days <= 0 ? "hoje" : days === 1 ? "ontem" : `há ${days} dias`;
+          };
+          const head = `${about ? `As últimas ${about}` : "As últimas notícias"}, da Agência Brasil`;
+          return {
+            say: `${head}.`,
+            aloud: `${head}: ${all.slice(0, ALOUD).map(({ title }) => title.replace(/[.\s]+$/, "")).join(". ")}.`,
+            rows: all.map(({ title, url: page, at }) => ({ kind: "news", stem: title, end: "", where: `Agência Brasil, ${when(at)}`, wish: { type: "open-site", url: page, name: "a notícia" } }))
+          };
+        }
+        async read(url, parse) {
+          const kept = this.kept.get(url);
+          if (kept && this.now() - kept.at < FRESH_MS && this.now() >= kept.at) return kept.data;
+          const stop = new AbortController();
+          let timer;
+          const late = new Promise((_, fail) => {
+            timer = setTimeout(() => {
+              fail(new Error("Demorou demais."));
+              stop.abort();
+            }, WAIT_MS);
+          });
+          const work = async () => {
+            const reply = await this.fetch(url, { headers: { "User-Agent": "Otto" }, credentials: "omit", redirect: "error", cache: "no-store", signal: stop.signal });
+            if (!reply.ok) throw new Error(`HTTP ${reply.status}`);
+            const parts = [];
+            let size = 0;
+            for await (const part of reply.body) {
+              size += part.length;
+              if (size > MAX_BYTES) throw new Error("grande demais");
+              parts.push(part);
+            }
+            return parse(Buffer.concat(parts).toString("utf8"));
+          };
+          const task = work();
+          task.catch(() => {
+          });
+          try {
+            const data = await Promise.race([task, late]);
+            this.kept.set(url, { at: this.now(), data });
+            return data;
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+      };
+      module.exports = { World, wantsRate, topicOf, headlines };
+    }
+  });
+
+  // ../src/main/lightwords.js
+  var require_lightwords = __commonJS({
+    "../src/main/lightwords.js"(exports, module) {
+      "use strict";
+      var { plain, readNumber } = require_parser();
+      var LEAST = 5;
+      var STEP = { bit: 10, some: 20, lot: 40 };
+      var UP = "(?:aument(?:a|e|ar)|sob(?:e|a)|subir|levant(?:a|e|ar))";
+      var DOWN = "(?:diminu(?:i|a|ir)|abaix(?:a|e|ar)|baix(?:a|e|ar)|reduz(?:a|ir)?|desc(?:e|a|er))";
+      var PUT = "(?:coloc(?:a|ar)|coloque|poe|por|ponha|bot(?:a|e|ar)|deix(?:a|e|ar)|mud(?:a|e|ar)|ajust(?:a|e|ar))";
+      var HOW = "(?:um pouco|um pouquinho|pouco|bem pouco|bastante|muito|bem)";
+      var SCREEN = "(?: (?:d[ao]|n[ao]) (?:minha |meu )?(?:tela|monitor|computador|pc|notebook))?";
+      var LIGHT = `(?:o )?brilho${SCREEN}`;
+      var TELA = "(?:(?:a|o) )?(?:minha |meu )?(?:tela|monitor)";
+      var TO = "(?: (?:em|no|na|a|ao|para|pra|pro|por))?";
+      var LEVEL = "(?<n>[a-z0-9 ]{1,30}?)(?: ?%| por ?cento)?";
+      var EXTRA = "(?: (?:agora|ai|por favor))?";
+      var RULES = [
+        [new RegExp(`^(?:qual (?:e |esta )?|como (?:esta|ta) |quanto (?:esta|ta) )${LIGHT}(?: atual)?$`), () => ({ do: "ask" })],
+        [new RegExp(`^(?:(?:${UP}|${DOWN}|${PUT}) )?${LIGHT}${TO} (?<level>maximo|talo|minimo|metade|meio)$`), ({ level }) => ({ do: "set", to: { maximo: 100, talo: 100, minimo: LEAST }[level] ?? 50 })],
+        // "aumenta o brilho em 10" é mais dez; "aumenta para 80" e "brilho 80" dizem onde ele fica.
+        [new RegExp(`^(?:(?<up>${UP})|(?<down>${DOWN})) ${LIGHT} (?:em |mais |uns )?${LEVEL}$`), ({ up, n }) => by(number(n), up)],
+        [new RegExp(`^(?:(?:${UP}|${DOWN}|${PUT}) )?${LIGHT} (?:em|no|a|ao|para|pra|pro) ${LEVEL}$`), ({ n }) => to(number(n))],
+        [new RegExp(`^(?:${PUT} )?${LIGHT} ${LEVEL}$`), ({ n }) => to(number(n))],
+        [new RegExp(`^(?:(?<up>${UP})|${DOWN})(?: (?<how>${HOW}))? ${LIGHT}(?: (?<how2>${HOW}))?$`), ({ up, how, how2 }) => by(step(how ?? how2), up)],
+        [new RegExp(`^(?:mais|menos) brilho${SCREEN}$`), (_, said) => by(STEP.some, said.startsWith("mais"))],
+        [new RegExp(`^(?:(?<up>clare(?:ia|ar|ie))|escurec(?:e|a|er))(?: (?<how>${HOW}))? ${TELA}(?: (?<how2>${HOW}))?$`), ({ up, how, how2 }) => by(step(how ?? how2), up)],
+        [new RegExp(`^${PUT} ${TELA} (?:(?<how>${HOW}) )?mais (?:(?<up>clar[ao]|brilhante)|escur[ao])$`), ({ up, how }) => by(step(how), up)],
+        [new RegExp(`^${TELA} (?:esta|ta) (?:(?:muito|bem|tao) )?(?:(?<dark>escur[ao])|clar[ao])(?: demais)?$`), ({ dark }) => by(STEP.some, dark)]
+      ];
+      var by = (n, up) => n === null || n === 0 ? null : { do: "change", by: up ? n : -n };
+      var to = (n) => n === null ? null : { do: "set", to: Math.max(LEAST, n) };
+      var step = (how = "") => /pouc|pouq/.test(how ?? "") ? STEP.bit : /bastante|muito|bem/.test(how ?? "") ? STEP.lot : STEP.some;
+      function number(said) {
+        const text = said.trim();
+        if (/^\d{1,3}$/.test(text)) return Number(text) <= 100 ? Number(text) : null;
+        const words = text.split(" ");
+        const read = readNumber(words);
+        return read && read.end === words.length && read.value <= 100 ? read.value : text === "zero" ? 0 : null;
+      }
+      function wantsLight(text) {
+        const said = plain(String(text).normalize("NFC")).replace(/[^a-z0-9% ]+/g, " ").replace(/\s+/g, " ").trim().replace(/^(?:(?:ei|oi|o|e) )?(?:otto |oto )?(?:por favor )?(?:(?:voce )?pode |da pra |consegue )?/, "").replace(new RegExp(`${EXTRA}$`), "");
+        if (!/brilho|tela|monitor/.test(said) || said.length > 80) return null;
+        for (const [pattern, make] of RULES) {
+          const m = said.match(pattern);
+          const wish = m && make(m.groups ?? {}, said);
+          if (wish) return { type: "light", ...wish };
+        }
+        return null;
+      }
+      module.exports = { wantsLight };
     }
   });
 
@@ -8555,6 +8801,9 @@ $p = Get-Process -Name 'Abre ai' -ErrorAction SilentlyContinue | Where-Object { 
         "open-folder",
         "open-settings",
         "web-search",
+        "rate",
+        "news",
+        "light",
         "play",
         "media",
         "volume",
@@ -9971,6 +10220,8 @@ ${said.otto}` : said.otto, at, by };
       var { calculate } = require_sums();
       var { wantsMessage } = require_message_words();
       var { wantsWeather } = require_weather();
+      var { wantsRate, topicOf } = require_world();
+      var { wantsLight } = require_lightwords();
       var { understandToasts } = require_toastwords();
       var { PROGRAMS, SITES, FOLDERS, SETTINGS, SEARCH } = require_catalog();
       var { understandFile, chooseFile, PAPER, WHAT } = require_filetalk();
@@ -10632,11 +10883,11 @@ ${said.otto}` : said.otto, at, by };
           ({ text, said }) => ({ ...search(/previs|tempo|clima|temperatura/.test(text) ? squeeze(said()) : `previsão do tempo ${squeeze(said())}`), live: "weather" })
         ],
         [
-          closed(`(?:(?:(?:quanto|como|qual) (?:que )?(?:${IS}|custa|vale)(?: (?:custando|valendo))? (?:(?:o|a) )?)?(?:(?:(?:qual (?:e )?)?(?:o|a) )?(?:preco|valor|cotacao) d[oa] )?)(?<coin>dolar|euro|libra|bitcoin|ouro)(?: ${DAY})?`),
+          closed(`(?:(?:(?:quanto|como|qual) (?:que )?(?:${IS}|custa|vale)(?: (?:custando|valendo))? (?:(?:o|a) )?)?(?:(?:(?:qual (?:e )?)?(?:o|a) )?(?:preco|valor|cotacao) d[oa] )?)(?<coin>bitcoin|ouro)(?: ${DAY})?`),
           ({ said }) => ({ ...search(`${said("coin")} hoje`), live: "money" })
         ],
         [
-          closed(`(?:quanto (?:(?:${IS}|da|vale|custa|fica) )?(?:em reais )?|convert(?:e|a|er) )(?<amount>[\\d.,]+|${NUMBER}|mil) (?<coin>dolar(?:es)?|euros?|libras?|bitcoins?)(?: (?:em|para|pra) (?:reais|real))?`),
+          closed(`(?:quanto (?:(?:${IS}|da|vale|custa|fica) )?(?:em reais )?|convert(?:e|a|er) )(?<amount>[\\d.,]+|${NUMBER}|mil) (?<coin>bitcoins?)(?: (?:em|para|pra) (?:reais|real))?`),
           ({ said }) => ({ ...search(`${said("amount")} ${said("coin")} em reais`), live: "money" })
         ],
         [
@@ -10645,7 +10896,11 @@ ${said.otto}` : said.otto, at, by };
             "(?:o )?que (?:esta|ta) acontecendo no (?:mundo|brasil)(?: hoje)?",
             `(?:(?:quais|${SHOW}|ouvir)(?: ${IS})? )?(?:as )?(?:(?:ultimas|principais) )?noticias (?:do|da|de|sobre) (?<about>[a-z ]{2,30})`
           ),
-          ({ said }) => ({ ...search(said("about") || "notícias de hoje", "news"), live: "news" })
+          ({ said }) => {
+            const topic = said("about") && topicOf(said("about"));
+            const wide = { ...search(said("about") || "notícias de hoje", "news"), live: "news" };
+            return said("about") && !topic ? wide : { type: "news", ...topic && { topic }, search: wide };
+          }
         ],
         [
           closed(
@@ -11162,13 +11417,17 @@ ${said.otto}` : said.otto, at, by };
         if (game) return { ...game, search: { ...search(squeeze(clean(text))), live: "football" } };
         return understandMemory(text, { ...options, known: (phrase) => understandRest(phrase, options) }) ?? understandRest(text, options);
       }
+      function worldly(text) {
+        const wish = wantsRate(text);
+        return wish && { ...wish, search: { ...search(squeeze(clean(text).replace(/\?+$/, ""))), live: "money" } };
+      }
       function understandRest(text, options) {
         const talk = understandTalks(text, options);
         if (talk) return talk;
         const toasts = understandToasts(clean(text), flatten(clean(text)), options);
         if (toasts) return toasts;
         const next = options.inbox ? wantsMessage(`lê ${text}`) : null;
-        const said = wantsMessage(text) ?? (next?.nth === void 0 ? null : next) ?? wantsWeather(text, void 0, options.weather);
+        const said = wantsMessage(text) ?? (next?.nth === void 0 ? null : next) ?? wantsWeather(text, void 0, options.weather) ?? worldly(text) ?? wantsLight(text);
         if (said) return said.loose && talkNamed(text) ? { ...said, talk: talkNamed(text) } : said;
         if (options.chats?.front && READ_IT.test(flatten(clean(text)))) return { type: "message-read", shown: true };
         const at = placed(text);
@@ -12076,6 +12335,7 @@ ${said.otto}` : said.otto, at, by };
          * @param talks  as conversas guardadas (talks.js)
          * @param reader  o leitor do próprio Otto, quando existir: open(caminho) devolve se abriu
          * @param weather  a previsão do tempo (weather.js)
+         * @param world  o dólar e as notícias (world.js); light  o brilho da tela (light.js)
          * @param messages  o WhatsApp (messenger.js)
          * @param toasts  as notificações dos outros programas (toasts.js)
          * @param routines  as rotinas (routines.js); sem elas, a frase é assunto para a IA
@@ -12088,8 +12348,8 @@ ${said.otto}` : said.otto, at, by };
          * @param updates  a versão nova do próprio Otto (updates.js)
          * @param access  a chave "Acesso total ao meu PC": full diz se está ligada, e off() desliga. Ligar é só no clique dela
          */
-        constructor({ bridge, timers, notes, apps, pc, focus, water, lyrics, creature = { kind: null }, coat = null, models, wallet = null, memory = null, talks = null, reader = null, weather, messages, toasts, access = null, updates = null, dictate = null, routines = null, brief = null, copies = null, texts = null, care = null, agenda = null, football = null, cs = null, listening = () => false, now = Date.now, random = Math.random }) {
-          Object.assign(this, { bridge, timers, notes, apps, pc, focus, water, lyrics, creature, coat, models, wallet, memory, talks, reader, weather, messages, toasts, access, updates, dictate, routines, brief, copies, texts, care, agenda, football, cs, listening, now, random });
+        constructor({ bridge, timers, notes, apps, pc, focus, water, lyrics, creature = { kind: null }, coat = null, models, wallet = null, memory = null, talks = null, reader = null, weather, world = null, light = null, messages, toasts, access = null, updates = null, dictate = null, routines = null, brief = null, copies = null, texts = null, care = null, agenda = null, football = null, cs = null, listening = () => false, now = Date.now, random = Math.random }) {
+          Object.assign(this, { bridge, timers, notes, apps, pc, focus, water, lyrics, creature, coat, models, wallet, memory, talks, reader, weather, world, light, messages, toasts, access, updates, dictate, routines, brief, copies, texts, care, agenda, football, cs, listening, now, random });
           this.jokes = 0;
           this.opening = null;
           this.myapps = null;
@@ -12100,6 +12360,9 @@ ${said.otto}` : said.otto, at, by };
             "open-folder": (w) => this.openFolder(w),
             "open-settings": (w) => this.openSettings(w),
             "web-search": (w) => this.search(w),
+            rate: (w, options) => this.outside("rate", w, options),
+            news: (w, options) => this.outside("news", w, options),
+            light: (w) => this.shine(w),
             play: (w) => this.search(w),
             media: (w) => this.media(w),
             "now-playing": () => this.playing(),
@@ -12370,6 +12633,26 @@ ${said.otto}` : said.otto, at, by };
           if (!ok) throw new Error(say);
           return { say, ...card && { island: card, quiet: true } };
         }
+        // ---------- dólar, notícias e brilho ----------
+        async outside(what, wish, { wait = () => {
+        } } = {}) {
+          const slow = setTimeout(wait, WORTH_SAYING, "Deixa eu ver.");
+          try {
+            if (!this.world) return this.search(wish.search);
+            return await this.world[what](wish);
+          } catch {
+            await this.search(wish.search);
+            return { say: `${what === "rate" ? "O Banco Central" : "A Agência Brasil"} não respondeu agora, então abri a busca no navegador.` };
+          } finally {
+            clearTimeout(slow);
+          }
+        }
+        async shine(wish) {
+          const done = await this.light?.plan(wish);
+          if (done) return done;
+          await this.openSettings({ name: "Brilho da tela", url: "ms-settings:display" });
+          return { say: "Este monitor não deixa mudar o brilho por aqui. Abri os ajustes da tela; em monitor de mesa, costuma ser nos botões dele." };
+        }
         // ---------- dinheiro ----------
         // O cartão traz os botões: o outro valor, quando há dúvida, e "Desfazer".
         async money(wish, options) {
@@ -12594,7 +12877,7 @@ ${said.otto}` : said.otto, at, by };
         }
         help() {
           return {
-            say: "Abro programas, sites e seus arquivos, anoto seus gastos e as suas notas fiscais, mando mensagem no WhatsApp com o seu ok, digo a previsão do tempo, dou ideia de janta, confiro se é golpe, pesquiso, toco e pauso a música, mudo o volume, crio timers e lembretes, anoto, faço contas, tiro print e bloqueio o computador. É só pedir.",
+            say: "Abro programas, sites e seus arquivos, anoto seus gastos e as suas notas fiscais, mando mensagem no WhatsApp com o seu ok, digo a previsão do tempo, o dólar e as notícias, dou ideia de janta, confiro se é golpe, pesquiso, toco e pauso a música, mudo o volume e o brilho da tela, crio timers e lembretes, anoto, faço contas, tiro print e bloqueio o computador. É só pedir.",
             page: "help"
           };
         }
@@ -14904,20 +15187,22 @@ ${known}` : SYSTEM;
       var { Memory } = require_memory();
       var { MemoryReply } = require_memoryreply();
       var { Weather } = require_weather();
+      var { World } = require_world();
       var { PhoneTimers } = require_timers2();
       var { Assistant } = require_assistente();
       var { onPhone } = require_aplicativos();
       var { Computer, NAME } = require_computador();
       var CREATURES = require_table();
       var { COLORS } = require_colors();
-      var HERE = /^(?:time|date|timer(?:-list|-cancel)?|note-(?:add|list|remove)|weather(?:-city)?|calc|chance|creature(?:-list)?|color(?:-list)?|chat|help|wake|cancel|ask|open-site|web-search|play|money-(?!open)[a-z-]+|memory-[a-z]+)$/;
+      var HERE = /^(?:time|date|timer(?:-list|-cancel)?|note-(?:add|list|remove)|weather(?:-city)?|calc|chance|creature(?:-list)?|color(?:-list)?|chat|help|wake|cancel|ask|open-site|web-search|rate|news|play|scam(?:-(?:ask|help|open))?|money-(?!open)[a-z-]+|memory-[a-z]+)$/;
       var ONLY_PC = "Isso eu ainda só faço no computador.";
       var INSTEAD = {
         "app-missing": ({ name }) => `Ainda não sei abrir ${name || "esse aplicativo"} no iPhone.`,
         roam: () => "No iPhone eu moro na ilha, e a Apple não me deixa passear.",
         come: () => "Estou aqui na ilha.",
-        help: () => "Faço timer e lembrete, anoto gastos, notas e compras, digo a previsão do tempo, faço contas, lembro do que você me conta e converso. Também viro bicho e mudo de cor."
+        help: () => "Faço timer e lembrete, anoto gastos, notas e compras, digo a previsão do tempo, o dólar e as notícias, confiro se uma mensagem é golpe, faço contas, lembro do que você me conta e converso. Também viro bicho e mudo de cor."
       };
+      var SCAM = "https://oveelhafps-bit.github.io/e-golpe/";
       var PRIVACY = "Só ouço quando você me chama, e o microfone fecha quando você termina. O que eu não resolvo sozinho vai, em texto, para a IA da chave que você pôs.";
       function create(casa) {
         const shut = /* @__PURE__ */ new Set();
@@ -14975,9 +15260,12 @@ ${known}` : SYSTEM;
         const apps = { items: [], stale: false, refresh: async () => {
         }, current: async () => [] };
         const pc = { openUrl: async (url) => casa.abre(url, "") };
-        const skills = new Skills({ bridge: { state: { media: null, volume: null } }, timers, notes, apps, pc, creature, coat, wallet, memory: new MemoryReply({ memory, forgot: () => assistant.reset() }), weather, listening: () => false });
+        const skills = new Skills({ bridge: { state: { media: null, volume: null } }, timers, notes, apps, pc, creature, coat, wallet, memory: new MemoryReply({ memory, forgot: () => assistant.reset() }), weather, world: new World({ fetch: (...args) => globalThis.fetch(...args) }), listening: () => false });
         const { chat } = skills.does;
         for (const type of Object.keys(skills.does)) if (!HERE.test(type)) skills.does[type] = (wish) => ({ say: INSTEAD[type]?.(wish) ?? ONLY_PC });
+        const scam = ({ text = "" }) => ({ say: "Vou conferir no É golpe?.", check: text });
+        Object.assign(skills.does, { scam, "scam-ask": scam });
+        for (const [type, end, say] of [["scam-help", "#cai", "Abri o É golpe? para ajudar. Conte lá o que aconteceu."], ["scam-open", "", "Abrindo o É golpe?."]]) skills.does[type] = async () => (casa.abre(SCAM + end, ""), { say });
         skills.does.help = () => ({ say: INSTEAD.help() });
         skills.does.chat = (wish) => wish.topic === "privacy" ? { say: PRIVACY } : chat(wish);
         const run = skills.run.bind(skills);
@@ -15017,7 +15305,7 @@ ${known}` : SYSTEM;
           computer.soon();
           casa.mudou(JSON.stringify(state()));
         }
-        const clean = ({ ok, say = "", title = "", text = "", message, code, buttons = [], rows = [], island, by, whole }, before) => ({
+        const clean = ({ ok, say = "", title = "", text = "", message, code, buttons = [], rows = [], island, by, whole, check }, before) => ({
           ok,
           say: ok ? say || title : message ?? "Algo deu errado.",
           title,
@@ -15026,7 +15314,8 @@ ${known}` : SYSTEM;
           by: by ?? null,
           weather: island ?? null,
           whole: whole || null,
-          buttons: [...rows, ...buttons].filter(({ id }) => id).map(({ id, label, strong = false }) => ({ id, label: label ?? "", strong })),
+          check: check ?? null,
+          buttons: [...rows, ...buttons].filter(({ id }) => id).map(({ id, label, stem = "", end = "", strong = false }) => ({ id, label: label ?? `${stem}${end}`, strong })),
           // O que entrou de dinheiro agora: é o cartão com Desfazer.
           spent: wallet.last !== before && (wallet.last?.did ?? null) !== null
         });

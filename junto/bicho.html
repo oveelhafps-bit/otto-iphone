@@ -1492,7 +1492,7 @@ const Creature = (() => {
 
 'use strict';
 // O relógio da dança: diz quando e com que força. Como dançar é de cada bicho, em creatures/.
-// O compasso é do próprio bicho; o Otto não ouve a batida da música.
+// O compasso é o da música, quando dá para saber (src/main/beat.js); senão, o do próprio bicho.
 const Dance = (() => {
   const { Spring, clamp, ease } = Creature;
   const PHRASE = 8; // tempos de cada frase: uma forte, uma leve, uma forte...
@@ -1505,6 +1505,8 @@ const Dance = (() => {
   const TICKER_MS = 2000; // nome que muda antes disto é letreiro de rádio andando, ou alguém pulando faixas
   const NOTICE = 1.4; // tempos entre perceber a música e entrar no ritmo
   const HOLD_MS = 420; // a música parou: ele fica no meio do passo este tempo, sem entender
+  const EARLY = 0.12; // quanto antes da batida, em tempos, ele começa a descer: embaixo mesmo ele só está um pouco depois
+  const [BRAKE, RUSH] = [-0.4, 0.5]; // fora da batida, quanto ele segura ou apressa o passo até acertar: nunca dá um salto nem volta
   const REST_MS = [9000, 14_000]; // economizando, o descanso entre uma frase e outra
   // O balanço de quem ainda não tem dança própria: três jeitos, para uma frase não repetir a outra.
   const EASY = {
@@ -1515,7 +1517,7 @@ const Dance = (() => {
 
   return class Dance {
     constructor(creature, random = Math.random) {
-      Object.assign(this, { c: creature, random, song: null, free: true, on: false, held: false, thrift: false });
+      Object.assign(this, { c: creature, random, song: null, pace: null, free: true, on: false, held: false, thrift: false });
       Object.assign(this, { beat: 0, last: 0, phrase: 0, move: 'side', strong: true, force: 0 });
       Object.assign(this, { soft: 0, wait: 1, grand: false, since: 0, name: null, named: -Infinity });
       this.springs = { energy: new Spring(0, 30, 9.5), weight: new Spring(1, 40, 12) };
@@ -1584,6 +1586,22 @@ const Dance = (() => {
       else this.start(-NOTICE, 'start');
       c.stir();
       c.wake();
+    }
+
+    /** A batida que o computador ouviu: ms entre uma e outra, e há quantos ms foi uma delas. Nulo: ninguém sabe. */
+    tune(now) {
+      this.pace = now && { period: now.period, at: performance.now() - now.ago };
+    }
+    // Vale a pena ouvir a batida para ele?
+    get keen() {
+      return Boolean(this.song && this.song !== 'gol' && this.free && !this.thrift && !this.c.reduced.matches);
+    }
+    // Quantos tempos passam por segundo agora.
+    get rate() {
+      if (!this.pace) return (this.c.body.tempo ?? 104) / 60;
+      const { period, at } = this.pace;
+      const off = (performance.now() - at) / period + EARLY - this.beat;
+      return (1000 / period) * (1 + clamp((off - Math.round(off)) * 2, BRAKE, RUSH));
     }
 
     // `beat` negativo é o tempo que falta para a primeira batida.
@@ -1669,7 +1687,7 @@ const Dance = (() => {
       if (c.reduced.matches) return void (this.force = 0);
       // Enquanto ele sai da pílula, a música espera.
       if (this.on && !this.held && !c.pill) {
-        this.beat += (dt * (c.body.tempo ?? 104)) / 60;
+        this.beat += dt * this.rate;
         this.since += dt;
       }
       if (this.last < 0 && this.beat >= 0) c.dress();

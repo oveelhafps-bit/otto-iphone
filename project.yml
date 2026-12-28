@@ -17,9 +17,10 @@ targets:
   Otto:
     type: application
     platform: iOS
-    sources: [Otto, Comum, { path: junto, buildPhase: resources }]
+    sources: [Otto, Comum, Golpe, { path: junto, buildPhase: resources }]
     dependencies:
       - target: OttoIlha
+      - target: OttoGolpe
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: br.otto.iphone
@@ -57,6 +58,27 @@ targets:
         NSSupportsLiveActivities: true
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+  OttoGolpe:
+    type: app-extension
+    platform: iOS
+    sources: [Compartilha, Golpe, { path: junto/golpe.js, buildPhase: resources }]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: br.otto.iphone.golpe
+    info:
+      path: Compartilha/Info.plist
+      properties:
+        CFBundleDisplayName: É golpe?
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).Compartilha
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsImageWithMaxCount: 1
   OttoProva:
     type: bundle.ui-testing
     platform: iOS
