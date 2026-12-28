@@ -57,7 +57,16 @@ import SwiftUI
                 if !said.isEmpty { await answer(said, spoken: true) }
             } catch {
                 (mood, level) = (.rest, 0)
-                reply = Reply(ok: false, say: (error as? Escuta.Trouble) == .denied ? "Para eu ouvir, ligue o Microfone e o Reconhecimento de Fala nos Ajustes do iPhone, em Otto. Escrevendo eu também entendo." : "O microfone não abriu. Tente de novo, ou escreva.")
+                print("microfone:", error)
+                if case Escuta.Trouble.denied = error {
+                    reply = Reply(ok: false, say: "Para eu ouvir, ligue o Microfone e o Reconhecimento de Fala nos Ajustes do iPhone, em Otto. Escrevendo eu também entendo.")
+                } else {
+                    var say = "O microfone não abriu. Tente de novo, ou escreva."
+                    #if targetEnvironment(simulator)
+                    say += " \(error)"
+                    #endif
+                    reply = Reply(ok: false, say: say)
+                }
             }
         }
     }
@@ -107,8 +116,10 @@ import SwiftUI
 
     // ---------- toques ----------
     func act(_ name: String, _ id: String, _ label: String = "") async {
-        if name == "again" || name == "done" { if name == "done" { await warnings.close(id) } }
+        if name == "done" { await warnings.close(id) }
         await brain.act(name == "done" ? "cancel" : name, ["id": id, "label": label, "kind": id, "color": id])
+        // Tocou em Pausar quando já tinha acabado: é o mesmo que Feito.
+        if name == "pause", !things.timers.contains(where: { $0.id == id }) { await warnings.close(id) }
         await settle()
     }
 

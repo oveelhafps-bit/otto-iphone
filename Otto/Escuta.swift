@@ -3,13 +3,13 @@ import Speech
 
 /// O microfone: abre quando a pessoa chama e fecha sozinho quando ela termina de falar. Nenhum som é guardado.
 @MainActor final class Escuta {
-    enum Trouble: Error { case denied, broken }
+    enum Trouble: Error { case denied, broken(String) }
 
     var heard: (String) -> Void = { _ in }
     var level: (Double) -> Void = { _ in }
 
     private let ear = SFSpeechRecognizer(locale: Locale(identifier: "pt-BR"))
-    private let engine = AVAudioEngine()
+    private var engine: AVAudioEngine?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var text = ""
@@ -22,7 +22,7 @@ import Speech
     /// Ouve um pedido inteiro. Vazio: ninguém falou.
     func listen() async throws -> String {
         guard await Self.allowed() else { throw Trouble.denied }
-        guard let ear, ear.isAvailable else { throw Trouble.broken }
+        guard let ear, ear.isAvailable else { throw Trouble.broken("reconhecimento") }
         close()
         (text, last, over) = ("", .now, false)
         let session = AVAudioSession.sharedInstance()
@@ -36,11 +36,20 @@ import Speech
         request.contextualStrings = ["Otto", "timer", "anota", "gastei", "reais", "me lembra", "lista de compras"]
         self.request = request
 
+        // Só agora: um motor criado antes de a gravação estar liberada fica sem entrada de som.
+        let engine = AVAudioEngine()
+        self.engine = engine
         let format = engine.inputNode.outputFormat(forBus: 0)
-        guard format.sampleRate > 0 else { throw Trouble.broken }
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            close()
+            throw Trouble.broken("sem entrada de som")
+        }
         Self.tap(engine.inputNode, format, request) { [weak self] loud in Task { @MainActor in self?.level(loud) } }
         engine.prepare()
-        try engine.start()
+        do { try engine.start() } catch {
+            close()
+            throw error
+        }
         task = Self.recognize(ear, request) { [weak self] words, done in
             Task { @MainActor in self?.got(words, done) }
         }
@@ -67,8 +76,11 @@ import Speech
     }
 
     private func close() {
-        if engine.isRunning { engine.stop() }
-        engine.inputNode.removeTap(onBus: 0)
+        if let engine {
+            engine.stop()
+            engine.inputNode.removeTap(onBus: 0)
+        }
+        engine = nil
         request?.endAudio()
         task?.cancel()
         (request, task) = (nil, nil)

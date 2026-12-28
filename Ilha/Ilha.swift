@@ -33,15 +33,16 @@ struct IlhaWidget: Widget {
         } dynamicIsland: { now in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Bicho(state: now.state, size: "grande").frame(width: 74, height: 50).padding(.leading, 4)
+                    Bicho(state: now.state, size: "grande").frame(width: 62, height: 40).padding(.leading, 4)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    if now.state.scene == .timer, !now.isStale { Countdown(state: now.state).font(.system(size: 34, weight: .semibold, design: .rounded)).frame(maxWidth: 130, maxHeight: 50, alignment: .trailing) }
+                    if now.state.scene == .timer, !now.isStale { Countdown(state: now.state).font(.system(size: 34, weight: .semibold, design: .rounded)).frame(maxWidth: 130, maxHeight: 40, alignment: .trailing) }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Words(now: now)
-                        Buttons(now: now)
+                    // A ilha aberta tem no máximo 160 pontos de altura: o que passa disso ela corta.
+                    VStack(alignment: .leading, spacing: 8) {
+                        Words(now: now, tight: true)
+                        Buttons(now: now, height: 36)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 6)
@@ -117,10 +118,21 @@ private struct Compact: View {
 
 private struct Words: View {
     let now: Now
+    var tight = false
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.system(size: 17, weight: .semibold, design: .rounded)).lineLimit(2)
-            if !text.isEmpty { Text(text).font(.system(size: 14, design: .rounded)).foregroundStyle(.white.opacity(0.62)).lineLimit(2) }
+        if tight, now.state.scene != .reply {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(title).font(.system(size: 16, weight: .semibold, design: .rounded)).lineLimit(1)
+                Spacer(minLength: 0)
+                Text(text).font(.system(size: 14, design: .rounded)).foregroundStyle(.white.opacity(0.62)).lineLimit(1).layoutPriority(1)
+            }
+        } else { stacked }
+    }
+
+    private var stacked: some View {
+        VStack(alignment: .leading, spacing: tight ? 0 : 2) {
+            Text(title).font(.system(size: tight ? 15 : 17, weight: .semibold, design: .rounded)).lineLimit(tight && !text.isEmpty ? 1 : 2)
+            if !text.isEmpty { Text(text).font(.system(size: 14, design: .rounded)).foregroundStyle(.white.opacity(0.62)).lineLimit(tight ? 1 : 2) }
         }
     }
 
@@ -142,6 +154,7 @@ private struct Words: View {
 
 private struct Buttons: View {
     let now: Now
+    var height = 40.0
     var body: some View {
         let (id, label) = (now.attributes.id, now.state.title)
         HStack(spacing: 8) {
@@ -164,10 +177,14 @@ private struct Buttons: View {
             }
         }
         .buttonStyle(.plain)
+        .environment(\.pillHeight, height)
     }
 }
 
+private extension EnvironmentValues { @Entry var pillHeight = 40.0 }
+
 private struct Pill: View {
+    @Environment(\.pillHeight) private var height
     var label: String
     var icon: String?
     var strong = false
@@ -178,7 +195,7 @@ private struct Pill: View {
         }
         .font(.system(size: 15, weight: .semibold, design: .rounded))
         .padding(.horizontal, label.isEmpty ? 0 : 16)
-        .frame(width: label.isEmpty ? 40 : nil, height: 40)
+        .frame(width: label.isEmpty ? 44 : nil, height: height)
         .frame(maxWidth: label.isEmpty ? nil : .infinity)
         .foregroundStyle(strong ? .black : .white)
         .background(strong ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(0.16)), in: .capsule)

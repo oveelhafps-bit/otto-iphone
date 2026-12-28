@@ -24,7 +24,7 @@ import json, shutil, sys
 for test in json.load(open(sys.argv[1] + '/manifest.json')):
     for one in test['attachments']:
         name = one['suggestedHumanReadableName']
-        if name[1:2] == '-': shutil.copy(sys.argv[1] + '/' + one['exportedFileName'], 'sai/' + name.split('_')[0] + '.png')
+        if '-' in name[1:3]: shutil.copy(sys.argv[1] + '/' + one['exportedFileName'], 'sai/' + name.split('_')[0] + '.png')
 P
 ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i otto && cp ~/Library/Logs/DiagnosticReports/*tto* sai/
 true

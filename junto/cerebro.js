@@ -12734,6 +12734,7 @@ Se ela disser outra coisa agora, vale o que ela diz agora.
           const found = this.items.find((t) => t.id === id);
           if (!found) return false;
           const { endsAt, ...rest } = found;
+          if (endsAt <= this.now()) return super.cancel(id);
           this.setPaused([...this.paused, { ...rest, left: Math.max(1e3, endsAt - this.now()) }]);
           return super.cancel(id);
         }
@@ -12746,7 +12747,8 @@ Se ela disser outra coisa agora, vale o que ela diz agora.
           this.keepPaused(this.paused);
           return true;
         }
-        more(id, ms = 6e4) {
+        /** Se já tocou, mais um minuto é um timer novo de um minuto. */
+        more(id, ms = 6e4, label = "") {
           const still = this.paused.find((t) => t.id === id);
           if (still) {
             this.setPaused(this.paused.map((t) => t === still ? { ...t, left: t.left + ms } : t));
@@ -12754,8 +12756,9 @@ Se ela disser outra coisa agora, vale o que ela diz agora.
             return true;
           }
           const found = this.items.find((t) => t.id === id);
-          if (found) this.put({ ...found, endsAt: found.endsAt + ms });
-          return Boolean(found);
+          if (found && found.endsAt > this.now()) this.put({ ...found, endsAt: found.endsAt + ms });
+          else this.again({ id, label: found?.label ?? label }, ms);
+          return true;
         }
         /** O lembrete já tocou, e a pessoa quer de novo daqui a pouco. O mesmo toque duas vezes não cria dois. */
         again({ id, label = "" }, ms = 10 * 6e4) {
@@ -13950,7 +13953,7 @@ ${known}` : SYSTEM;
         const ACTIONS = {
           pause: ({ id }) => timers.pause(id),
           resume: ({ id }) => timers.resume(id),
-          more: ({ id }) => timers.more(id),
+          more: ({ id, label }) => timers.more(id, 6e4, label),
           cancel: ({ id }) => timers.cancel(id),
           again: (t) => timers.again(t),
           "note-remove": ({ id }) => notes.remove(id),

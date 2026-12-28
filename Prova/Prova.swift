@@ -27,9 +27,12 @@ import XCTest
         ask("vira um gato|fica rosa")
         sleep(4)
         XCUIDevice.shared.press(.home)
+        XCTAssertTrue(home.wait(for: .runningForeground, timeout: 5))
         sleep(2)
+        photo("a-ilha")
         openIsland()
-        photo("a-ilha-aberta")
+        photo("a1-ilha-aberta")
+        XCTAssertNotEqual(app.state, .runningForeground, "Segurar a ilha abriu o app")
 
         ask("timer de 1 minuto para o chá")
         let allow = home.buttons["Allow"]
@@ -48,10 +51,13 @@ import XCTest
         photo("d-pausado")
         if go.exists { go.tap() }
         XCTAssertTrue(pause.waitForExistence(timeout: 6), "Continuar não continuou")
-        XCUIDevice.shared.press(.home)
-        sleep(50)
+        home.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.72)).tap() // fora dela, a ilha fecha
+        sleep(2)
+        photo("d1-fechada")
+        sleep(52)
         photo("e-tocou")
-        sleep(8)
+        sleep(12)
+        photo("e1-depois")
         openIsland()
         photo("f-acabou")
         let again = home.buttons["Em 10 min"]
