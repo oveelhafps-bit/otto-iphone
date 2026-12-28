@@ -33,7 +33,7 @@ struct IlhaWidget: Widget {
         } dynamicIsland: { now in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Bicho(state: now.state, size: "grande").frame(width: 62, height: 40).padding(.leading, 4)
+                    Bicho(now: now, size: "grande").frame(width: 62, height: 40).padding(.leading, 4)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     if now.state.scene == .timer, !now.isStale { Countdown(state: now.state).font(.system(size: 34, weight: .semibold, design: .rounded)).frame(maxWidth: 130, maxHeight: 40, alignment: .trailing) }
@@ -48,11 +48,11 @@ struct IlhaWidget: Widget {
                     .padding(.horizontal, 6)
                 }
             } compactLeading: {
-                Bicho(state: now.state, size: "pequeno").frame(width: 34, height: 23)
+                Bicho(now: now, size: "pequeno").frame(width: 34, height: 23)
             } compactTrailing: {
                 Compact(now: now)
             } minimal: {
-                if now.state.scene == .timer, !now.isStale { Ring(state: now.state) } else { Bicho(state: now.state, size: "pequeno").frame(width: 24, height: 20) }
+                if now.state.scene == .timer, !now.isStale { Ring(state: now.state) } else { Bicho(now: now, size: "pequeno").frame(width: 24, height: 20) }
             }
             .widgetURL(link(now))
             .keylineTint(now.state.scene == .timer ? amber : nil)
@@ -63,12 +63,30 @@ struct IlhaWidget: Widget {
     private func link(_ now: Now) -> URL? { URL(string: now.state.scene == .home ? "otto://falar" : "otto://abrir") }
 }
 
+// A Apple não deixa nada se mexer sozinho na ilha: o bicho troca de pose quando o que ela mostra muda.
 private struct Bicho: View {
-    let state: NaIlha.ContentState
+    let now: Now
     let size: String
     var body: some View {
-        Image("\(state.creature)-\(state.color)-\(size)").resizable().scaledToFit().accessibilityLabel("Otto")
+        Image("\(now.state.creature)-\(now.state.color)-\(size)\(pose)").resizable().scaledToFit()
+            .id(pose)
+            .transition(.scale(scale: 0.6, anchor: .bottom).combined(with: .opacity))
+            .accessibilityLabel("Otto")
     }
+
+    private var pose: String {
+        switch now.state.scene {
+        case .home: now.asleep ? "-sono" : ""
+        case .reply: "-feliz"
+        case .timer: now.isStale ? "-susto" : now.state.left != nil ? "-sono" : ""
+        }
+    }
+}
+
+private extension ActivityViewContext<NaIlha> {
+    var rainy: Bool { state.scene == .home && state.rain == true && (state.end ?? .distantPast) > .now }
+    /// Faz tempo que ninguém fala com ele.
+    var asleep: Bool { state.scene == .home && isStale && !rainy }
 }
 
 private struct Countdown: View {
@@ -104,7 +122,7 @@ private struct Compact: View {
     let now: Now
     var body: some View {
         switch now.state.scene {
-        case .home: Image(systemName: "waveform").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
+        case .home: Image(systemName: now.rainy ? "cloud.rain.fill" : now.asleep ? "zzz" : "waveform").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
         case .reply: Text(now.state.title).font(.system(size: 13, weight: .semibold, design: .rounded)).lineLimit(1).frame(maxWidth: 60)
         case .timer:
             if now.isStale {
@@ -138,13 +156,15 @@ private struct Words: View {
 
     private var title: String {
         switch now.state.scene {
-        case .home: "Fala que eu resolvo"
+        case .home: now.rainy ? now.state.title : now.asleep ? "Cochilando" : "Fala que eu resolvo"
         case .reply: now.state.title
         case .timer: now.state.title.isEmpty ? (now.isStale ? "Acabou o tempo" : "Timer") : now.state.title
         }
     }
 
     private var text: String {
+        if now.asleep { return "Toque para me acordar" }
+        if now.state.scene == .home, !now.rainy { return "Toque para falar comigo" }
         guard now.state.scene == .timer else { return now.state.text }
         if now.isStale { return now.state.title.isEmpty ? "" : "Deu a hora." }
         if now.state.left != nil { return "Em pausa" }
@@ -207,7 +227,7 @@ private struct LockScreen: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 14) {
-                Bicho(state: now.state, size: "grande").frame(width: 74, height: 50)
+                Bicho(now: now, size: "grande").frame(width: 74, height: 50)
                 Words(now: now)
                 Spacer(minLength: 0)
                 if now.state.scene == .timer, !now.isStale { Countdown(state: now.state).font(.system(size: 32, weight: .semibold, design: .rounded)).frame(maxWidth: 120, alignment: .trailing) }

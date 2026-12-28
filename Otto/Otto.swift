@@ -1,4 +1,5 @@
 import AppIntents
+import BackgroundTasks
 import SwiftUI
 
 /// O Otto inteiro: o que ele sabe, o que está fazendo e quem ele chama.
@@ -21,6 +22,11 @@ import SwiftUI
     var aloud = UserDefaults.standard.object(forKey: "falar") as? Bool ?? true { didSet { UserDefaults.standard.set(aloud, forKey: "falar") } }
     var stay = UserDefaults.standard.object(forKey: "ficar") as? Bool ?? true { didSet { UserDefaults.standard.set(stay, forKey: "ficar"); refresh() } }
 
+    // Avisos que chegam sem ninguém pedir: só para quem liga.
+    var rainy = UserDefaults.standard.bool(forKey: "chuva") { didSet { UserDefaults.standard.set(rainy, forKey: "chuva"); foresee(ask: rainy) } }
+    var morning = UserDefaults.standard.bool(forKey: "bomDia") { didSet { UserDefaults.standard.set(morning, forKey: "bomDia"); foresee(ask: morning) } }
+    var morningAt = UserDefaults.standard.object(forKey: "bomDiaHora") as? Int ?? 420 { didSet { UserDefaults.standard.set(morningAt, forKey: "bomDiaHora"); foresee() } }
+
     var alarm = Alarme.loud { didSet { Alarme.loud = alarm; refresh() } }
 
     @ObservationIgnored private let brain = Cerebro()
@@ -30,6 +36,7 @@ import SwiftUI
     @ObservationIgnored private var sayScam = false
     @ObservationIgnored private var working: Task<Void, Never>?
     @ObservationIgnored private var syncing: Task<Void, Never>?
+    @ObservationIgnored private var looking: Task<Void, Never>?
 
     private init() {
         brain.start()
@@ -199,7 +206,9 @@ import SwiftUI
 
     // ---------- por dentro ----------
     private func changed(_ data: Data) {
+        let city = things.city
         do { things = try JSONDecoder().decode(Things.self, from: data) } catch { return print("estado:", error) }
+        if things.city != city { foresee() }
         refresh()
     }
 
@@ -220,6 +229,32 @@ import SwiftUI
         }
     }
 
+    // ---------- chuva e bom dia ----------
+    static let round = "br.otto.iphone.ceu"
+
+    /// Várias mudanças juntas viram uma consulta só.
+    func foresee(ask: Bool = false) {
+        looking?.cancel()
+        looking = Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            if Task.isCancelled { return }
+            if ask { await warnings.mayTell() }
+            await lookUp()
+        }
+    }
+
+    /// Refaz os avisos com a previsão de agora. O iPhone chama de tempos em tempos, quando acha melhor.
+    func lookUp() async {
+        let on = rainy || morning
+        if on {
+            let next = BGAppRefreshTaskRequest(identifier: Self.round)
+            next.earliestBeginDate = .now.addingTimeInterval(2 * 3600)
+            try? BGTaskScheduler.shared.submit(next)
+        }
+        await warnings.foresee(on ? await brain.sky(morningAt) : nil, rainy: rainy, morning: morning)
+        await settle()
+    }
+
     private func settle() async { await warnings.sync(things, stay: stay) }
 }
 
@@ -232,7 +267,7 @@ import SwiftUI
             Tela(otto: otto)
                 .preferredColorScheme(.dark)
                 .onOpenURL { otto.open($0) }
-                .onChange(of: phase) { if phase == .active { otto.refresh(); otto.nudge() } }
+                .onChange(of: phase) { if phase == .active { otto.refresh(); otto.nudge(); if otto.rainy || otto.morning { otto.foresee() } } }
                 .task {
                     #if targetEnvironment(simulator)
                     // Para fotografar no simulador: -pede "timer de 10 minutos"
@@ -249,6 +284,7 @@ import SwiftUI
                     #endif
                 }
         }
+        .backgroundTask(.appRefresh(Otto.round)) { await Otto.shared.lookUp() }
     }
 }
 

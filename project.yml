@@ -35,6 +35,8 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIUserInterfaceStyle: Dark
         NSSupportsLiveActivities: true
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: [br.otto.iphone.ceu]
         NSAlarmKitUsageDescription: Para os seus timers tocarem na hora, mesmo no silencioso.
         NSMicrophoneUsageDescription: O Otto ouve o seu pedido quando você o chama, e fecha o microfone quando você termina.
         NSLocalNetworkUsageDescription: Para falar com o Otto do seu computador, no mesmo Wi-Fi.

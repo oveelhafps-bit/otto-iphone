@@ -6,10 +6,18 @@ import UserNotifications
 @MainActor final class Avisos: NSObject, UNUserNotificationCenterDelegate {
     var act: (_ name: String, _ id: String, _ label: String) async -> Void = { _, _, _ in }
     private var back: Task<Void, Never>?
+    private var rain: Sky.Rain?
     private let center = UNUserNotificationCenter.current()
 
     private static let near: TimeInterval = 4 * 3600 // o que falta mais que isto ainda não vai para a ilha
     private static let late: TimeInterval = 15 * 60 // e por quanto tempo ela mostra o que já tocou
+    private static var nap: TimeInterval { // sem ninguém falar com ele, cochila
+        #if targetEnvironment(simulator)
+        let short = UserDefaults.standard.double(forKey: "soneca")
+        if short > 0 { return short }
+        #endif
+        return 20 * 60
+    }
 
     func begin() {
         center.delegate = self
@@ -44,7 +52,7 @@ import UserNotifications
             if let end = one.content.state.end, one.content.state.left == nil, end <= now, now.timeIntervalSince(end) < Self.late { ringing = true } else { await one.end(nil, dismissalPolicy: .immediate) }
         }
         if stay, shown.isEmpty, !ringing {
-            if back == nil { await put(NaIlha.otto, home(look), stale: nil) }
+            if back == nil { await put(NaIlha.otto, home(look), stale: rain?.end ?? now.addingTimeInterval(Self.nap)) }
         } else if back == nil { await live(NaIlha.otto)?.end(nil, dismissalPolicy: .immediate) }
     }
 
@@ -67,12 +75,45 @@ import UserNotifications
         }
     }
 
-    private func home(_ look: (String, String)) -> NaIlha.ContentState { .init(scene: .home, title: "Otto", text: "Toque para falar comigo", creature: look.0, color: look.1) }
+    private func home(_ look: (String, String)) -> NaIlha.ContentState {
+        if let rain, rain.end <= .now { self.rain = nil }
+        return .init(scene: .home, title: rain?.say ?? "Otto", text: "Toque para falar comigo", end: rain?.end, creature: look.0, color: look.1, rain: rain != nil)
+    }
+
+    // ---------- chuva e bom dia ----------
+    func mayTell() async { _ = try? await center.requestAuthorization(options: [.alert, .sound]) }
+
+    /// Deixa marcados os avisos do céu. Sem previsão nova, os que já estavam marcados continuam valendo.
+    func foresee(_ sky: Sky?, rainy: Bool, morning: Bool) async {
+        rain = rainy ? sky?.rain : nil
+        if (rainy || morning), sky?.fresh != true { return }
+        let old = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("dia-") || $0 == "chuva" }
+        center.removePendingNotificationRequests(withIdentifiers: old)
+        if morning { for (i, one) in (sky?.mornings ?? []).enumerated() { await mark("dia-\(i)", one.title, one.text, one.at) } }
+        guard rainy, let rain, let warn = rain.warn else { return }
+        // A mesma chuva, atrasada pela previsão nova, não é notícia de novo.
+        let told = UserDefaults.standard.double(forKey: "chuvaAvisada") * 1000
+        if told > 0, told < Date.now.timeIntervalSince1970 * 1000, warn - told < 6 * 3_600_000 { return }
+        UserDefaults.standard.set(warn / 1000, forKey: "chuvaAvisada")
+        await mark("chuva", rain.title, rain.text, warn)
+    }
+
+    private func mark(_ id: String, _ title: String, _ text: String, _ at: Double) async {
+        let left = at / 1000 - Date.now.timeIntervalSince1970
+        guard left > 1 else { return }
+        let content = UNMutableNotificationContent()
+        (content.title, content.body, content.sound) = (title, text, .default)
+        #if targetEnvironment(simulator)
+        print("aviso:", id, Int(left), title, text)
+        #endif
+        try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: left, repeats: false)))
+    }
 
     private func put(_ id: String, _ state: NaIlha.ContentState, stale: Date?) async {
         let content = ActivityContent(state: state, staleDate: stale, relevanceScore: state.scene == .home ? 0 : 50)
         if let one = live(id) {
-            if one.content.state != state { await one.update(content) }
+            // Voltou alguém: ele acorda, e a soneca recomeça a contar.
+            if one.content.state != state || (state.scene == .home && one.activityState == .stale) { await one.update(content) }
         } else if ActivityAuthorizationInfo().areActivitiesEnabled {
             do { _ = try Activity.request(attributes: NaIlha(id: id), content: content) } catch { print("ilha:", error) } // cheia ou desligada: o aviso com som continua valendo
         }

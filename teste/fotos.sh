@@ -16,8 +16,11 @@ pede() { xcrun simctl terminate "$ID" br.otto.iphone 2>/dev/null; xcrun simctl l
 ESPERA=15 pede; foto 1-comeco
 pede -pede "gastei 15 reais com um monster"; foto 2-gasto
 xcrun simctl launch "$ID" com.apple.Preferences; sleep 3; foto 3-ilha-gato
+pede -soneca 4; xcrun simctl launch "$ID" com.apple.Preferences; sleep 12; foto 3b-ilha-sono
 xcrun simctl spawn "$ID" log show --last 2m --style compact --predicate 'eventMessage CONTAINS "br.otto.iphone.ilha" OR process == "OttoIlha"' 2>/dev/null | grep -iE "error|fail|crash|denied|payload|descriptor" | head -60 > sai/ilha-comeco.txt
 pede -folha settings; foto 4-ajustes
+ESPERA=12 pede -chuva 1 -bomDia 1 -pede "moro em Belém"; foto 4b-cidade
+ESPERA=12 pede -chuva 1 -bomDia 1; xcrun simctl launch "$ID" com.apple.Preferences; sleep 4; foto 4c-ilha-chuva
 # A pergunta do alarme fica na tela mesmo depois de fechar o app: quem responde é a prova, e por isso ela vem antes.
 xcrun simctl terminate "$ID" br.otto.iphone
 xcodebuild test -project Otto.xcodeproj -scheme Otto -configuration Debug -destination "id=$ID" -derivedDataPath "$RUNNER_TEMP/s" -resultBundlePath "$RUNNER_TEMP/p.xcresult" ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- 2>&1 | grep --line-buffered -E "error:|Test Case|TEST|failed" | tee sai/prova.txt

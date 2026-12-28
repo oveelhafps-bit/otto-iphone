@@ -106,6 +106,13 @@ struct Ajustes: View {
                 Toggle("Timer toca no silencioso", isOn: $otto.alarm)
             } footer: { Text("O iPhone tira o Otto da ilha depois de 8 horas. Ele volta quando você abre o app.") }
             Section {
+                Toggle("Vai chover", isOn: $otto.rainy)
+                Toggle("Bom dia", isOn: $otto.morning)
+                if otto.morning { DatePicker("Hora do bom dia", selection: morningAt, displayedComponents: .hourAndMinute) }
+            } header: { Text("Avisar sozinho") } footer: {
+                Text(otto.things.city.map { "Uma hora antes da chuva em \($0), e um resumo do dia de manhã. Abra o Otto de vez em quando: é quando a previsão com certeza se atualiza." } ?? "Primeiro me conte a sua cidade. Diga ou escreva “moro em Recife”.")
+            }
+            Section {
                 ForEach(Chaves.companies) { KeyRow(company: $0, otto: otto) }
             } header: { Text("Chaves grátis para conversar") } footer: {
                 Text("Uma já basta. Elas ficam no cofre deste iPhone, e cada uma só vai para a empresa dela. Timer, gasto, nota e tempo funcionam sem chave.")
@@ -131,6 +138,15 @@ struct Ajustes: View {
         }
         .fontDesign(.rounded)
         .contentMargins(.top, 34, for: .scrollContent)
+    }
+
+    private var morningAt: Binding<Date> {
+        Binding {
+            Calendar.current.date(bySettingHour: otto.morningAt / 60, minute: otto.morningAt % 60, second: 0, of: .now) ?? .now
+        } set: {
+            let time = Calendar.current.dateComponents([.hour, .minute], from: $0)
+            otto.morningAt = (time.hour ?? 7) * 60 + (time.minute ?? 0)
+        }
     }
 
     private func form(_ id: String, _ name: String) -> some View {

@@ -66,6 +66,11 @@ import JavaScriptCore
         return (try? JSONDecoder().decode(Verdict.self, from: Data(json.utf8))) ?? Verdict(ok: false, message: "O teste não terminou.")
     }
 
+    func sky(_ minutes: Int) async -> Sky? {
+        let json = await call { self.otto?.invokeMethod("sky", withArguments: [minutes, $0]) }
+        return try? JSONDecoder().decode(Sky.self, from: Data(json.utf8))
+    }
+
     func act(_ name: String, _ value: [String: String]) async {
         let json = String(decoding: (try? JSONEncoder().encode(value)) ?? Data("{}".utf8), as: UTF8.self)
         _ = await call { self.otto?.invokeMethod("act", withArguments: [name, json, $0]) }
@@ -170,6 +175,22 @@ struct Files {
     }
 }
 
+/// A chuva e o bom dia, em frases prontas (cerebro/ceu.js).
+struct Sky: Decodable {
+    struct Rain: Decodable {
+        var until: Double
+        var warn: Double?
+        var title: String
+        var text: String
+        var say: String
+        var end: Date { Date(timeIntervalSince1970: until / 1000) }
+    }
+    struct Morning: Decodable { var at: Double; var title: String; var text: String }
+    var fresh: Bool
+    var rain: Rain?
+    var mornings: [Morning]
+}
+
 struct Verdict: Decodable { var ok: Bool; var message: String }
 
 struct Reply: Decodable {
@@ -219,4 +240,5 @@ struct Things: Decodable {
     var creature: String?
     var color = "pink"
     var body = "#ff9fc6"
+    var city: String?
 }

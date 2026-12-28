@@ -2937,6 +2937,40 @@
     }
   });
 
+  // ../src/main/busywords.js
+  var require_busywords = __commonJS({
+    "../src/main/busywords.js"(exports, module) {
+      "use strict";
+      var { parseTimer, plain } = require_parser();
+      var AM = "(?:(?:eu )?(?:estou|to|tou|vou (?:ficar|estar)|fico|estarei|ficarei))";
+      var STATE = "(?:(?:muito |bem |super )?ocupad[oa]|em (?:uma )?reuniao|em aula|numa reuniao|sem tempo)";
+      var WHEN = "(?: (?:agora|hoje))?(?: (?<time>(?:por|durante|ate|pelas|pela|a) .{2,40}))?(?: (?:agora|hoje))?";
+      var ON = new RegExp(`^(?:${AM} ${STATE}|(?:liga(?:r)? (?:o )?|entra(?:r)? (?:em|no) )?modo ocupado)${WHEN}$`);
+      var OFF = new RegExp(`^(?:(?:eu )?(?:ja )?nao (?:estou|to|tou) mais (?:${STATE})|(?:eu )?(?:ja )?(?:estou|to|tou|fiquei) (?:livre|disponivel|desocupad[oa])(?: (?:agora|ja))?|(?:desliga(?:r)?|sai(?:r)?|tira(?:r)?) (?:d?o )?modo ocupado|(?:a |minha )?(?:reuniao|aula) (?:acabou|terminou)|(?:acabou|terminou) (?:a )?(?:minha )?(?:reuniao|aula))$`);
+      function understandBusy(text, now = Date.now()) {
+        const flat = plain(text).replace(/[^a-z0-9: ]+/g, " ").replace(/\s+/g, " ").trim();
+        if (OFF.test(flat)) return { type: "busy", on: false };
+        const m = flat.match(ON);
+        if (!m) return null;
+        const { time } = m.groups;
+        if (!time) return { type: "busy", on: true };
+        const until = untilOf(time, now);
+        return until && { type: "busy", on: true, until };
+      }
+      function untilOf(time, now) {
+        const span = time.match(/^(?:por|durante|pelas? proximas?) (?:mais |uns |umas )?(.+)$/);
+        const read = span ? parseTimer(`timer de ${span[1]}`, now) : /^ate (?:as?|ao|o) |^ate \d/.test(time) && parseTimer(`alarme ${time.replace(/^ate (?=\d)/, "ate as ").replace(/^ate o /, "ate ao ").replace(/^ate /, "")}`, now);
+        const at = read && !read.label ? read.endsAt : null;
+        if (!at || at <= now) return null;
+        const sooner = at - 12 * 36e5;
+        const loose = !span && !/manha|madrugada|noite|tarde|meio dia|meia noite/.test(time) && !/\b(?:1[3-9]|2[0-3]|0)(?:h|:| |$)/.test(time);
+        const end = loose && sooner > now ? sooner : at;
+        return end - now <= 16 * 36e5 ? end : null;
+      }
+      module.exports = { understandBusy };
+    }
+  });
+
   // ../src/main/lightwords.js
   var require_lightwords = __commonJS({
     "../src/main/lightwords.js"(exports, module) {
@@ -10221,6 +10255,7 @@ ${said.otto}` : said.otto, at, by };
       var { wantsMessage } = require_message_words();
       var { wantsWeather } = require_weather();
       var { wantsRate, topicOf } = require_world();
+      var { understandBusy } = require_busywords();
       var { wantsLight } = require_lightwords();
       var { understandToasts } = require_toastwords();
       var { PROGRAMS, SITES, FOLDERS, SETTINGS, SEARCH } = require_catalog();
@@ -11411,7 +11446,7 @@ ${said.otto}` : said.otto, at, by };
         const routine = options.routines && understandRoutine(text, { routines: options.routines, known: (phrase) => understandRest(phrase, options) });
         if (routine) return routine;
         const flat = options.tools && flatten(clean(text)).replace(/\s+/g, " ").trim().replace(/^(?:(?:ei|oi|o) )?otto |^por favor | por favor$/g, "");
-        const own = flat && (understandCare(flat) ?? understandAgenda(flat) ?? understandCopies(flat) ?? (options.reading ? null : understandText(flat)));
+        const own = flat && (understandCare(flat) ?? understandAgenda(flat) ?? understandCopies(flat) ?? understandBusy(flat) ?? (options.reading ? null : understandText(flat)));
         if (own) return own;
         const game = flat && (understandCs(flat) ?? understandFootball(flat));
         if (game) return { ...game, search: { ...search(squeeze(clean(text))), live: "football" } };
@@ -11905,7 +11940,7 @@ ${said.otto}` : said.otto, at, by };
         /** Dito com o cartão de mensagem na tela: isto é outro pedido, que se faz na hora? Devolve o tipo dele, ou null. */
         elsewhere(text) {
           const { type } = understand(text, { ...this.context(), fresh: null, noted: false }) ?? {};
-          return !type || /^(?:wake$|cancel$|chat$|memory-(?!list)|talk-(?!list))/.test(type) ? null : type;
+          return !type || /^(?:wake$|cancel$|chat$|busy$|memory-(?!list)|talk-(?!list))/.test(type) ? null : type;
         }
         // Guarda a pergunta dele, se houver, e troca o pedido de cada linha e botão por um número.
         // byAi: quem mostrou foi uma ferramenta da IA. O texto da pergunta é dela, então um "sim" não confirma nada: só o clique.
@@ -12157,6 +12192,64 @@ ${said.otto}` : said.otto, at, by };
     }
   });
 
+  // ../src/main/busy.js
+  var require_busy = __commonJS({
+    "../src/main/busy.js"(exports, module) {
+      "use strict";
+      var HOUR = 36e5;
+      var MINUTE = 6e4;
+      var LONG = 2 * HOUR;
+      var clock = (at) => {
+        const date = new Date(at);
+        return `${date.getHours()}h${date.getMinutes() ? String(date.getMinutes()).padStart(2, "0") : ""}`;
+      };
+      var Busy = class {
+        /**
+         * @param store  o ajuste "ocupado": { until, said }
+         * @param focus  () => o foco de agora, como em focus.js, ou null
+         */
+        constructor({ store, focus = () => null, now = Date.now }) {
+          Object.assign(this, { store, focus, now });
+          this.told = { until: 0, chats: /* @__PURE__ */ new Set() };
+        }
+        get said() {
+          const { until, open } = this.store.get("ocupado", null) ?? {};
+          return Number.isFinite(until) && until > this.now() && until - this.now() <= 16 * HOUR ? { until, open: open === true } : null;
+        }
+        /** Até quando: { until, open }, ou null se não está. open: ela não disse a hora, então a resposta também não diz. */
+        get current() {
+          const { said } = this;
+          const focus = this.focus();
+          if (said) return said;
+          return focus?.phase === "focus" && !focus.paused && focus.endsAt > this.now() ? { until: focus.endsAt, open: false } : null;
+        }
+        /** Sem until, por duas horas. on false: acabou antes. */
+        set({ on, until }) {
+          if (!on) return void this.store.set("ocupado", null);
+          const end = until ?? this.now() + LONG;
+          this.store.set("ocupado", { until: end, open: until === void 0 });
+          return { until: end, open: until === void 0 };
+        }
+        /** A resposta para esta mensagem, ou null: não está ocupado, é de um grupo ou de um desconhecido, ou já se respondeu a ela. */
+        replyTo({ chat, group, saved }) {
+          const { current } = this;
+          if (!current || group || saved === false || this.told.until > this.now() && this.told.chats.has(chat)) return null;
+          const near = current.until - this.now() < 10 * MINUTE;
+          const round = Math.ceil(current.until / (5 * MINUTE)) * 5 * MINUTE;
+          return `Agora não consigo responder. Te respondo ${current.open ? "assim que der" : near ? "daqui a pouco" : `depois das ${clock(round)}`}.`;
+        }
+        /** Ela aceitou responder a este: até acabar, ele não oferece de novo. */
+        answered(chat) {
+          const { current } = this;
+          if (!current) return;
+          if (this.told.until <= this.now()) this.told = { until: current.until, chats: /* @__PURE__ */ new Set() };
+          this.told.chats.add(chat);
+        }
+      };
+      module.exports = { Busy, clock };
+    }
+  });
+
   // ../src/main/water.js
   var require_water = __commonJS({
     "../src/main/water.js"(exports, module) {
@@ -12272,6 +12365,7 @@ ${said.otto}` : said.otto, at, by };
   var require_skills = __commonJS({
     "../src/main/skills.js"(exports, module) {
       "use strict";
+      var { clock: shortClock } = require_busy();
       var { parseTimer, plain } = require_parser();
       var { amount } = require_water();
       var CREATURES = require_table();
@@ -12335,6 +12429,7 @@ ${said.otto}` : said.otto, at, by };
          * @param talks  as conversas guardadas (talks.js)
          * @param reader  o leitor do próprio Otto, quando existir: open(caminho) devolve se abriu
          * @param weather  a previsão do tempo (weather.js)
+         * @param away  se a pessoa está ocupada (busy.js)
          * @param world  o dólar e as notícias (world.js); light  o brilho da tela (light.js)
          * @param messages  o WhatsApp (messenger.js)
          * @param toasts  as notificações dos outros programas (toasts.js)
@@ -12348,8 +12443,8 @@ ${said.otto}` : said.otto, at, by };
          * @param updates  a versão nova do próprio Otto (updates.js)
          * @param access  a chave "Acesso total ao meu PC": full diz se está ligada, e off() desliga. Ligar é só no clique dela
          */
-        constructor({ bridge, timers, notes, apps, pc, focus, water, lyrics, creature = { kind: null }, coat = null, models, wallet = null, memory = null, talks = null, reader = null, weather, world = null, light = null, messages, toasts, access = null, updates = null, dictate = null, routines = null, brief = null, copies = null, texts = null, care = null, agenda = null, football = null, cs = null, listening = () => false, now = Date.now, random = Math.random }) {
-          Object.assign(this, { bridge, timers, notes, apps, pc, focus, water, lyrics, creature, coat, models, wallet, memory, talks, reader, weather, world, light, messages, toasts, access, updates, dictate, routines, brief, copies, texts, care, agenda, football, cs, listening, now, random });
+        constructor({ bridge, timers, notes, apps, pc, focus, water, lyrics, creature = { kind: null }, coat = null, models, wallet = null, memory = null, talks = null, reader = null, weather, world = null, light = null, away = null, messages, toasts, access = null, updates = null, dictate = null, routines = null, brief = null, copies = null, texts = null, care = null, agenda = null, football = null, cs = null, listening = () => false, now = Date.now, random = Math.random }) {
+          Object.assign(this, { bridge, timers, notes, apps, pc, focus, water, lyrics, creature, coat, models, wallet, memory, talks, reader, weather, world, light, away, messages, toasts, access, updates, dictate, routines, brief, copies, texts, care, agenda, football, cs, listening, now, random });
           this.jokes = 0;
           this.opening = null;
           this.myapps = null;
@@ -12363,6 +12458,7 @@ ${said.otto}` : said.otto, at, by };
             rate: (w, options) => this.outside("rate", w, options),
             news: (w, options) => this.outside("news", w, options),
             light: (w) => this.shine(w),
+            busy: (w) => this.occupied(w),
             play: (w) => this.search(w),
             media: (w) => this.media(w),
             "now-playing": () => this.playing(),
@@ -12652,6 +12748,16 @@ ${said.otto}` : said.otto, at, by };
           if (done) return done;
           await this.openSettings({ name: "Brilho da tela", url: "ms-settings:display" });
           return { say: "Este monitor não deixa mudar o brilho por aqui. Abri os ajustes da tela; em monitor de mesa, costuma ser nos botões dele." };
+        }
+        // Ele não responde ninguém sozinho: ocupada, ela ganha uma resposta pronta para cada mensagem, e manda se quiser.
+        occupied({ on, until }) {
+          if (!this.away) throw new Error("Isso não funciona aqui.");
+          if (!on) return this.away.set({ on }), { say: "Certo, você está livre.", quiet: true };
+          const { until: end, open } = this.away.set({ on, until });
+          const when = open ? "Certo." : `Certo, até ${[0, 1].includes(new Date(end).getHours()) ? "à" : "às"} ${shortClock(end)}.`;
+          if (!this.messages?.linked) return { say: `${when} Com o WhatsApp ligado em mim, eu também deixo uma resposta pronta para quem te escrever. Para ligar, diga: conecta o WhatsApp.` };
+          if (!this.messages.notify) return { say: `${when} Para eu deixar uma resposta pronta quando chegar mensagem, ligue os avisos: me avisa das mensagens.` };
+          return { say: `${when} Se alguém te escrever no WhatsApp, eu deixo uma resposta pronta. Só mando com o seu ok.` };
         }
         // ---------- dinheiro ----------
         // O cartão traz os botões: o outro valor, quando há dúvida, e "Desfazer".
@@ -15048,6 +15154,69 @@ ${known}` : SYSTEM;
     }
   });
 
+  // cerebro/ceu.js
+  var require_ceu = __commonJS({
+    "cerebro/ceu.js"(exports, module) {
+      "use strict";
+      var HOUR = 36e5;
+      var AHEAD = 24 * HOUR;
+      var AWAKE = { from: 7, to: 22 };
+      var PARTS = ["de madrugada", "de manhã", "à tarde", "à noite"];
+      var dayOf = (ms) => new Date(ms).toLocaleDateString("sv");
+      var clock = (ms) => new Date(ms).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+      var near = (h) => h === 0 ? "à meia-noite" : h === 12 ? "ao meio-dia" : h === 1 ? "à 1h" : `às ${h}h`;
+      var and = (items) => items.length > 1 ? `${items.slice(0, -1).join(", ")} e ${items.at(-1)}` : items[0] ?? "";
+      var pours = (hour) => hour.rain >= 60 || hour.rain >= 45 && hour.mm >= 0.5;
+      function nextRain({ hours, offset }, now) {
+        const all = hours.map((h) => ({ ...h, at: Date.parse(`${h.date}T${String(h.hour).padStart(2, "0")}:00:00Z`) - offset })).filter((h) => h.at + HOUR > now && h.at < now + AHEAD);
+        const first = all.findIndex(pours);
+        if (first < 0) return null;
+        let last = first;
+        while (all[last + 1] && pours(all[last + 1])) last++;
+        return { at: all[first].at, until: all[last].at + HOUR, hour: all[first].hour, now: all[first].at <= now };
+      }
+      function skyOf({ days, hours }, date, city) {
+        const day = days.find((d) => d.date === date);
+        if (!day) return "";
+        const wet = [...new Set(hours.filter((h) => h.date === date && h.hour >= 6 && pours(h)).map((h) => Math.floor(h.hour / 6)))];
+        const rain = wet.length > 2 ? ", com chuva o dia todo" : wet.length ? `, com chuva ${and(wet.map((n) => PARTS[n]))}` : "";
+        return `${city}: de ${day.min} a ${day.max} graus${rain}.`;
+      }
+      async function sky({ weather, timers, minutes = 420, now = Date.now() }) {
+        const { home } = weather;
+        let data = null;
+        if (home) await weather.within(async (signal) => data = await weather.forecast(home, signal));
+        const mornings = [];
+        for (let i = 0; i < 4 && mornings.length < 3; i++) {
+          const at = new Date(now);
+          at.setDate(at.getDate() + i);
+          at.setHours(Math.floor(minutes / 60), minutes % 60, 0, 0);
+          if (at.getTime() <= now) continue;
+          const date = dayOf(at);
+          const today = timers.filter((t) => t.endsAt > at.getTime() && dayOf(t.endsAt) === date).slice(0, 3).map((t) => `${t.label || "timer"} às ${clock(t.endsAt)}`);
+          const text = [data && skyOf(data, date, home.name), today.length && `Hoje: ${and(today)}.`].filter(Boolean).join(" ");
+          if (text) mornings.push({ at: at.getTime(), title: at.getHours() < 12 ? "Bom dia!" : "Seu dia", text });
+        }
+        const next = data && nextRain(data, now);
+        const awake = next && next.hour >= AWAKE.from && next.hour < AWAKE.to;
+        return {
+          city: home?.name ?? null,
+          fresh: Boolean(data) || !home,
+          rain: next && {
+            at: next.at,
+            until: next.until,
+            warn: awake && next.at - HOUR > now ? next.at - HOUR : null,
+            title: `Vai chover ${near(next.hour)}`,
+            text: `Em ${home.name}. Se for sair, leve o guarda-chuva.`,
+            say: next.now ? "Chovendo agora" : `Chuva ${near(next.hour)}`
+          },
+          mornings
+        };
+      }
+      module.exports = { sky, nextRain, skyOf };
+    }
+  });
+
   // cerebro/computador.js
   var require_computador = __commonJS({
     "cerebro/computador.js"(exports, module) {
@@ -15191,6 +15360,7 @@ ${known}` : SYSTEM;
       var { PhoneTimers } = require_timers2();
       var { Assistant } = require_assistente();
       var { onPhone } = require_aplicativos();
+      var { sky } = require_ceu();
       var { Computer, NAME } = require_computador();
       var CREATURES = require_table();
       var { COLORS } = require_colors();
@@ -15299,7 +15469,8 @@ ${known}` : SYSTEM;
           memory: memory.list(),
           creature: creature.kind || null,
           color: coat.color,
-          body: COLORS[coat.color].body
+          body: COLORS[coat.color].body,
+          city: weather.home?.name ?? null
         });
         function tell() {
           computer.soon();
@@ -15375,6 +15546,8 @@ ${known}` : SYSTEM;
           stop: () => assistant.stop(),
           /** A chave desta empresa responde? */
           test: (id, done) => void assistant.test(id).catch((err) => ({ ok: false, message: err.message })).then((result) => done(JSON.stringify(result))),
+          /** A chuva e o bom dia, prontos para o iPhone mostrar na hora. Vazio: não deu para saber agora. */
+          sky: (minutes, done) => void sky({ weather, timers: timers.list(), minutes }).then((told) => done(JSON.stringify(told)), () => done("")),
           state: () => JSON.stringify(state()),
           looks: () => JSON.stringify({ creatures: Object.entries(CREATURES).map(([id, { name }]) => ({ id, name })), colors: Object.entries(COLORS).map(([id, { name, body }]) => ({ id, name, body })) })
         };

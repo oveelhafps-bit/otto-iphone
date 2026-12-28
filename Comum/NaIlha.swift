@@ -21,6 +21,8 @@ struct NaIlha: ActivityAttributes {
         var buttons: [Choice] = []
         var creature: String
         var color: String
+        /// Na ilha de sempre: vem chuva, até `end`.
+        var rain: Bool?
     }
 
     static let otto = "otto"
