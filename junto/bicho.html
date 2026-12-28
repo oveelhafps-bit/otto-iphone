@@ -131,6 +131,7 @@ class Face {
     this.body = root.querySelector('#body');
     this.eyes = [...root.querySelectorAll('path:not(#mouth)')];
     this.lips = root.querySelector('#mouth');
+    this.shades = root.querySelector('#shades'); // os óculos escuros vão junto com os olhos
     this.base = 'calmo';
     this.current = null;
     this.moment = null;
@@ -186,6 +187,7 @@ class Face {
           `V${n(bottomEdge)}C${n(cx + rx)} ${n(bottomEdge + bottomPull)} ${n(cx - rx)} ${n(bottomEdge + bottomPull)} ${n(cx - rx)} ${n(bottomEdge)}Z`,
       );
     });
+    this.shades?.setAttribute('transform', `translate(${n(s.x)} ${n(s.y)})`);
     this.drawMouth(s, n);
   }
 
@@ -1482,6 +1484,11 @@ const Creature = (() => {
         ctx.lineWidth = 1.7;
         ctx.fill(this.lips.path);
         ctx.stroke(this.lips.path);
+        if (lips) ctx.translate(-lips.x, -lips.y);
+      }
+      if (this.worn && this.pill < 0.6) {
+        const { x: ex, y: ey, rise } = this.face.springs?.items ?? {};
+        Wear.draw(ctx, this.worn, { kind: this.kind, side: this.dir < 0 ? -1 : 1, ink: Coat.css(Coat.over(this.light, coat.color, 3)), x: ex?.value, y: (ey?.value ?? 0) + (rise?.value ?? 0), pair });
       }
       ctx.restore(); // o recorte de quem está abaixado não passa para o próximo desenho
     }

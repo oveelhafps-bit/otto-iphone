@@ -2449,6 +2449,13 @@
           const kept = this.store.get("cidade", null);
           return isPlace(kept) ? kept : null;
         }
+        /** A temperatura de agora onde ela mora, de dia; null sem saber. */
+        async warm() {
+          const { home } = this;
+          if (!home) return null;
+          const { now } = await this.forecast(home, AbortSignal.timeout(WAIT_MS));
+          return now && !now.night ? now.temp : null;
+        }
         /** O pedido de agora há pouco, para wantsWeather entender "e amanhã?". */
         get recent() {
           return this.last && this.now() - this.last.at < FOLLOW_MS ? this.last.wish : null;
@@ -9052,8 +9059,10 @@ $p = Get-Process -Name 'Abre ai' -ErrorAction SilentlyContinue | Where-Object { 
         "chance",
         "brief",
         "week",
-        "say"
+        "say",
+        "lamp"
       ]);
+      var LAMP = /* @__PURE__ */ new Set(["on", "off", "bright", "color", "white", "party"]);
       var TOASTS = /* @__PURE__ */ new Set(["mute", "unmute", "off", "list", "last"]);
       var NUMBER = new RegExp(`^(?:${SMALL}|\\d+|meia)(?: por cento)?$`);
       var flat = (text) => plain(text.normalize("NFC")).replace(/[^a-z0-9:/ ]+/g, " ").replace(/\s+/g, " ").trim();
@@ -9070,7 +9079,7 @@ $p = Get-Process -Name 'Abre ai' -ErrorAction SilentlyContinue | Where-Object { 
         if (!said) return null;
         const whole = SHORT.find(([pattern]) => pattern.test(flat(said)))?.[1] ?? said;
         const wish = known(whole);
-        const fine = wish && !wish.question && !wish.unsure && (ALLOWED.has(wish.type) || wish.type === "toasts" && TOASTS.has(wish.do));
+        const fine = wish && !wish.question && !wish.unsure && (ALLOWED.has(wish.type) && !(wish.type === "lamp" && !LAMP.has(wish.do)) || wish.type === "toasts" && TOASTS.has(wish.do));
         return fine ? { text: whole, wish } : null;
       }
       function stepsOf(text, known) {
@@ -9277,6 +9286,380 @@ $p = Get-Process -Name 'Abre ai' -ErrorAction SilentlyContinue | Where-Object { 
     }
   });
 
+  // ../src/main/soundwords.js
+  var require_soundwords = __commonJS({
+    "../src/main/soundwords.js"(exports, module) {
+      "use strict";
+      var PLACE = "(?<place>fones?(?: de ouvido)?|headsets?|headphones?|caix(?:a|as|inha|inhas)(?: de som)?|alto falantes?|soundbar|monitor|tv|televisao)";
+      var TO = "(?:(?:pr|para |n|d|pel)?(?:o|a|os|as)|pra|para|em)(?: meus?| minhas?)?";
+      var SOUND = "(?:o |do |de )?(?:som|audio)";
+      var GIVE = "(?:passa|passe|passar|poe|ponha|por|coloca|coloque|colocar|bota|bote|joga|jogue|muda|mude|mudar|troca|troque|trocar|manda|mande|volta|volte|toca|toque|deixa|deixe|solta|tira)";
+      var DOWN = "(?:abaix(?:a|e|ar)|baix(?:a|e|ar)|diminu(?:i|a|ir)|reduz(?:a|ir)?)";
+      var UP = "(?:aument(?:a|e|ar)|sob(?:e|a)|subir|levant(?:a|e|ar))";
+      var MUTE = "(?:mut(?:a|e|ar)|silenci(?:a|e|ar)|cal(?:a|e|ar)|tir(?:a|e|ar) o (?:som|volume|audio) d[oae]s?|cort(?:a|e|ar) o (?:som|audio) d[oae]s?)";
+      var UNMUTE = "(?:desmut(?:a|e|ar)|(?:volt(?:a|e|ar)|liga|devolve|religa)(?: com)? o (?:som|volume|audio) d[oae]s?|tira (?:o|a) (?:mudo|mute) d[oae]s?)";
+      var SET = "(?:deix(?:a|e|ar)|coloc(?:a|que|ar)|bot(?:a|e|ar)|poe|muda|quero)";
+      var N = "(?<n>\\d{1,3})(?: por cento| ?%)?";
+      var GAME = "(?:quando eu (?:jogar|estiver jogando|for jogar)|quando (?:o|um) jogo abrir|(?:no|nos|durante o) jogos?|no modo jogo)";
+      var NOT_APP = /^(?:(?:o|a|os|as|meu|minha|seu|sua|esse|essa|este|esta|aquele|aquela|isso|isto|tudo|so|um|uma|que|n[oa]|pr[oa]|para|por|em|com|mais|menos|pouco|muito|bem)\b.*|pc|computador|note(?:book)?|windows|sistema|geral|jogos?|musicas?|som|audio|volume|videos?|filmes?|series?|voz|otto|alarme|timer|despertador|notificac(?:ao|oes)|avisos?|microfone|mic|fone|headset|caixa.*|tv|televisao|monitor|tela|brilho|luz|aqua|(?:water ?)?cooler|celular|iphone|telefone|ouvido|preco|precos|valor|letra|fonte|janela|temperatura|velocidade|temporizador|foco|persiana|mao|boca)$/;
+      var kind = (place) => /^(?:fone|head)/.test(place) ? "fone" : /^(?:caix|alto|sound)/.test(place) ? "caixa" : "tela";
+      var app = (name, more) => name && !NOT_APP.test(name) ? { type: "speakers", do: "app", name, ...more } : null;
+      var RULES = [
+        [new RegExp(`^${GAME} (?:(?:${GIVE}|usa|use|quero|liga)(?: ${SOUND})? )?${TO}? ?${PLACE}$|^(?:${GIVE}|usa|use)(?: ${SOUND})? ${TO} (?<b>fones?|headset|caixa(?: de som)?|tv|monitor) ${GAME}$`), ({ place, b }) => ({ type: "speakers", do: "game", place: kind(place ?? b) })],
+        [new RegExp(`^(?:para de|nao(?: precisa)?|nao quero(?: mais)? que voce) (?:troca|trocar|troque|muda|mudar|mude|mexe|mexer|mexa)(?: n?o)? (?:som|audio)(?: de lugar)? ${GAME}$`), () => ({ type: "speakers", do: "game", place: null })],
+        [new RegExp(`^(?:(?:${GIVE}(?: ${SOUND})? ${TO}|(?:usa|use|quero ouvir|ouvir)(?: ${SOUND})? (?:pel[oa]|n[oa]|o|a)|(?:som|audio) (?:n[oa]|pr[oa])) )${PLACE}$`), ({ place }) => ({ type: "speakers", do: "use", place: kind(place) })],
+        [new RegExp(`^${GIVE} (?:o )?(?:som|audio|a saida(?: de som| de audio)?) (?:pr[oa]|para o|para a|para|pra) (?<name>.{2,40})$|^(?:troca|muda|mudar|trocar) a saida (?:de|do) (?:som|audio)$`), ({ name = null }) => name ? { type: "speakers", do: "use", name } : { type: "speakers", do: "list" }],
+        [/^(?:quais|que|mostra|lista|ve)(?: sao)?(?: as| minhas| as minhas)? saidas? de (?:som|audio)(?: (?:eu )?tenho| tem)?$|^(?:onde|por onde|em que lugar)(?: e que)?(?: o)? (?:som|audio) (?:esta|ta) saindo$/, () => ({ type: "speakers", do: "list" })],
+        [/^(?:quais|que) programas? (?:esta|estao|ta|tao) (?:com|fazendo) (?:som|barulho|audio)$|^(?:quem|o que) (?:esta|ta) fazendo (?:som|barulho)$|^(?:mostra|abre) o (?:mixer|misturador)(?: de (?:som|volume))?$|^(?:mostra )?o volume de cada programa$/, () => ({ type: "speakers", do: "apps" })],
+        // "muta o Discord": sem dizer "som", só vale se for um programa dela (known).
+        [new RegExp(`^(?:${SET} (?:so )?(?:o )?(?:som|volume|audio) d[oae] |${DOWN} (?:so )?(?:o )?(?:som|volume|audio) d[oae] |${UP} (?:so )?(?:o )?(?:som|volume|audio) d[oae] |(?:som|volume) d[oae] )(?<name>.+?) (?:em |para |pra |no |a |ate )?${N}$`), ({ name, n }) => Number(n) <= 100 ? app(name, { level: Number(n) }) : null],
+        [new RegExp(`^(?:${SET}|${DOWN}|${UP}) (?<only>so )?(?:o |a )(?<name>.+?) (?:em |para |pra |ate )${N}$`), ({ name, n, only }) => Number(n) <= 100 ? app(name, { level: Number(n), ...!only && { loose: true } }) : null],
+        [new RegExp(`^(?:desmut(?:a|e|ar) (?:so )?(?:o |a )?(?<b>.+)|${UNMUTE} (?:o |a )?(?<name>.+))$`), ({ name, b }) => app(name ?? b, { mute: false })],
+        [new RegExp(`^${MUTE} (?<only>so )?(?:o |a )?(?<name>.+)$`), ({ name, only }) => app(name, { mute: true, ...!only && { loose: true } })],
+        [new RegExp(`^(?:(?<down>${DOWN})|${UP}) (?<only>so )?(?:(?<said>(?:o )?(?:som|volume|audio) d[oae]) |o |a )(?<name>.+?)(?<much> bastante| muito| bem)?(?<bit> um pouco| um pouquinho)?$`), ({ down, only, said, name, much, bit }) => app(name, { change: (much ? 40 : bit ? 10 : 20) * (down ? -1 : 1), ...!only && !said && { loose: true } })]
+      ];
+      function understandSound(flat, known = () => false) {
+        for (const [shape, make] of RULES) {
+          const m = shape.exec(flat);
+          const wish = m && make(m.groups ?? {});
+          if (!wish) continue;
+          const { loose, ...rest } = wish;
+          if (!loose || known(wish.name)) return rest;
+        }
+        return null;
+      }
+      module.exports = { understandSound };
+    }
+  });
+
+  // ../src/main/resumewords.js
+  var require_resumewords = __commonJS({
+    "../src/main/resumewords.js"(exports, module) {
+      "use strict";
+      var DOING = "(?:(?:tudo )?(?:o )?que (?:eu )?(?:estou|to|tou) (?:fazendo|usando|mexendo)|(?:tudo )?(?:o )?que (?:esta|ta) aberto|onde (?:eu )?(?:parei|estou|to)|(?:os |meus )?(?:programas|apps|janelas)(?: que estao)? abert[oa]s|minha sessao|meu lugar)";
+      var RULES = [
+        [new RegExp(`^(?:guarda|guarde|guardar|salva|salve|salvar|lembra|memoriza|grava|marca) ${DOING}(?: (?:pra|para) (?:amanha|depois|mais tarde))?$`), "save"],
+        [/^(?:continua|continue|continuar|volta|volte|voltar|retoma|retome|retomar|segue)(?: (?:de|para|pra|do|no))? (?:onde|ponto em que|lugar onde) (?:eu |a gente |nos )?(?:parei|parou|paramos|estava|tava)$|^(?:abre|abra|abrir|reabre|reabrir|volta|traz de volta) (?:tudo )?(?:o )?que (?:eu )?(?:estava|tava) (?:fazendo|usando|aberto|mexendo)(?: (?:ontem|antes))?$|^(?:abre|reabre|volta) (?:os |meus )?(?:programas|janelas)(?: que estavam abert[oa]s)? de (?:ontem|antes)$/, "open"],
+        [/^(?:o )?que (?:e que )?(?:eu )?(?:estava|tava) fazendo(?: (?:ontem|antes))?$|^onde (?:foi que )?(?:eu )?parei$/, "show"]
+      ];
+      function understandResume(flat) {
+        const found = RULES.find(([shape]) => shape.test(flat));
+        return found ? { type: "resume", do: found[1] } : null;
+      }
+      module.exports = { understandResume };
+    }
+  });
+
+  // ../src/main/pagewords.js
+  var require_pagewords = __commonJS({
+    "../src/main/pagewords.js"(exports, module) {
+      "use strict";
+      var { readNumber } = require_parser();
+      var CALL = "(?:(?:me )?(?:avisa|avise|avisar|fala|fale|diz|diga|chama|lembra)(?: me)?(?: aqui)?|quero saber|fica de olho e me avisa)";
+      var WHAT = "(?:(?<what>(?:ess[ea]|est[ea]|aquel[ea]|isso|isto|isso aqui|o|a|os|as) ?.{0,60}?) )?";
+      var FALL = "(?:baixar|cair|ficar|chegar|estiver|custar|for|descer|abaixar|diminuir)";
+      var BACK = new RegExp(`^${CALL} (?:quando|se|assim que) ${WHAT}(?:(?:voltar|chegar|tiver|estiver|aparecer|entrar|ficar|for)(?: a (?:ficar|ter|vender))?(?: disponivel)?(?: (?:no|em|ao|pro|de volta no|de volta ao) estoque| disponivel| a venda)|tiver estoque|voltar a vender)(?: de novo| novamente)?$`);
+      var PRICE = new RegExp(`^${CALL} (?:quando|se|assim que) ${WHAT}${FALL}(?: (?:de preco|o preco))?(?: (?:para |pra |a |em |por |ate )?(?:menos (?:de|que)|abaixo de|de|para|pra|a|em|ate|por))? (?:r )?(?<value>\\d[\\d.,]*(?: mil)?|[a-z]+(?: [a-z]+){0,5}?)(?: reais| real| conto| contos| pila)?$`);
+      var DROP = new RegExp(`^${CALL} (?:quando|se|assim que) ${WHAT}(?:(?:baixar|cair|abaixar|diminuir|descer)(?: (?:de|o) (?:preco|valor))?|(?:entrar|estiver|ficar) em promocao|ficar mais barat[oa])$`);
+      var LOOK = /^(?:fica|fique|ficar) de olho (?:(?:no|nesse|neste) (?:preco (?:disso|desse|dessa|daqui|do|da)|produto|tenis|link|anuncio)|n?essa? pagina|nessa pagina|nisso)(?: .{0,40})?$|^vigi(?:a|e|ar) (?:ess[ea]|est[ea]|o|a) (?:pagina|preco|produto|link|anuncio)(?: aqui)?$/;
+      var LIST = /^(?:o que|quais? (?:paginas?|precos?|produtos?)) (?:e que )?(?:voce|vc) (?:esta|ta) (?:vigiando|de olho|olhando|acompanhando)$|^(?:mostra|lista|ve|quais sao) (?:as |os |meus |minhas )*(?:paginas vigiadas|precos vigiados|produtos vigiados|precos que voce (?:esta|ta) (?:vigiando|olhando))$/;
+      var STOP = /^(?:para|pare|parar|deixa|nao precisa(?: mais)?) (?:de )?(?:vigiar|ficar de olho|acompanhar|olhar)(?: (?:n?o preco d[eoa]|n?[oa]s?|ess[ea]|n?ess[ea]))?(?: (?<name>.{2,60}))?$/;
+      var NOT = /\b(?:dolar(?:es)?|euros?|bitcoins?|iene|bateria|temperatura|chuva|jogo|partida|download|memoria|volume|timer|hora|horas|minutos?|segundos?|graus?|por cento|celular|telefone|mensagem|email|alguem|ele|ela)\b/;
+      var DULL = /^(?:(?:isso|isto|ess[ea]|est[ea]|aquel[ea]|[oa]s?|aqui) ?|(?:produto|pagina|item|coisa|negocio|link|anuncio|preco|valor)(?: (?:d(?:isso|ess[ea]|est[ea]|[oa])))? ?)+/;
+      function amount(text) {
+        const digits = text.match(/^(\d[\d.,]*)( mil)?$/);
+        if (digits) {
+          let raw = digits[1].replace(/[.,]$/, "");
+          if (/^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(raw)) raw = raw.replace(/\./g, "");
+          const value = Number(raw.replace(",", ".")) * (digits[2] ? 1e3 : 1);
+          return value > 0 && value < 1e8 ? Math.round(value * 100) : null;
+        }
+        const words = text.split(" ");
+        const read = readNumber(words);
+        return read && read.end === words.length && read.value > 0 ? Math.round(read.value * 100) : null;
+      }
+      function understandPage(flat, link = null) {
+        if (LIST.test(flat)) return { type: "page-watch", do: "list" };
+        const stop = flat.match(STOP);
+        if (stop) return { type: "page-watch", do: "stop", name: (stop.groups.name ?? "").replace(DULL, "").trim() };
+        const say = (m, more) => {
+          const what = m.groups?.what ?? "";
+          if (NOT.test(what) || NOT.test(flat) && !what) return null;
+          return { type: "page-watch", do: "add", ...link && { link }, what: what.replace(DULL, "").trim() || null, ...more };
+        };
+        const back = flat.match(BACK);
+        if (back) return say(back, { want: "stock" });
+        const price = flat.match(PRICE);
+        const cents = price && amount(price.groups.value);
+        const priced = / (?:reais|real|contos?|pila)$| r \d/.test(flat) || /\d/.test(flat) && /\b(?:baixar|cair|abaixar|diminuir|abaixo|menos)\b/.test(flat) && !/\d+[:h]/.test(flat);
+        if (cents && priced) return say(price, { want: "price", cents });
+        const drop = flat.match(DROP);
+        if (drop) return say(drop, { want: "price", cents: null });
+        return LOOK.test(flat) ? { type: "page-watch", do: "add", ...link && { link }, what: null, want: "price", cents: null } : null;
+      }
+      module.exports = { understandPage };
+    }
+  });
+
+  // ../src/main/captionwords.js
+  var require_captionwords = __commonJS({
+    "../src/main/captionwords.js"(exports, module) {
+      "use strict";
+      var VIDEO = "(?:video|filme|live|serie|episodio|jogo|stream|transmissao|entrevista|aula|gringo|audio|podcast)";
+      var THIS = `(?:(?:n|d|pr)?(?:ess[ea]|est[ea]|o|a|esse aqui)|para (?:ess[ea]|o|a)|em)`;
+      var KIND = "(?: (?:traduzidas?|em portugues|ao vivo|traduzida em portugues|na ilha|na tela|do ingles))*";
+      var WHERE = `(?: ${THIS} ${VIDEO}| aqui| ai| pra mim| para mim)*`;
+      var RULES = [
+        [new RegExp(`^(?:para|pare|parar|pode parar|tira|tirar|desliga|desligar|desativa|chega|fecha|remove|sem)(?: de| com| d)?(?: ?(?:a|as|o))? (?:legendas?|legendar|traducao ao vivo|traduzir (?:${THIS} )?${VIDEO})${KIND}${WHERE}$`), "stop"],
+        [new RegExp(`^(?:(?:liga|ligar|ligue|coloca|colocar|coloque|bota|botar|bote|poe|por|ativa|ativar|ative|mostra|mostrar|mostre|quero|comeca|inicia|faz|gera|abre) )?(?:(?:a|as|uma|umas|o) )?(?:legendas?|traducao ao vivo)${KIND}${WHERE}${KIND}$`), "start"],
+        [new RegExp(`^(?:traduz|traduza|traduzir|legenda|legende|legendar|vai traduzindo|traduz ai) ${THIS} ${VIDEO}(?: (?:ao vivo|em portugues|(?:pra|para)(?: o)? (?:mim|portugues)|do ingles|aqui))*$`), "start"],
+        [/^(?:traduz|traduza|vai traduzindo) (?:o que (?:ele|ela|eles|o cara|esse cara)s? (?:esta|ta|tao|estao) (?:falando|dizendo)|ao vivo)$/, "start"]
+      ];
+      function understandCaption(flat) {
+        const found = RULES.find(([shape]) => shape.test(flat));
+        return found ? { type: "caption", do: found[1] } : null;
+      }
+      module.exports = { understandCaption };
+    }
+  });
+
+  // ../src/main/lampwords.js
+  var require_lampwords = __commonJS({
+    "../src/main/lampwords.js"(exports, module) {
+      "use strict";
+      var NOUN = "(?<noun>luz(?:es)?|lampadas?|iluminacao|abajur|luminaria|lustre|leds?|fita(?: de)? led)";
+      var ALL = "(?<all>tod[ao]s? (?:as |a |os )?)?";
+      var THE = "(?:as |a |os |o |ess[ea]s? |minhas? |meus? )?";
+      var ROOM = "(?: (?<of>d[aeo]s?|n[ao]s?) (?<room>(?:meu |minha )?[a-z0-9 ]{2,30}?))?";
+      var LAMP = `${ALL}${THE}${ALL.replace("all", "every")}${NOUN}${ROOM}`;
+      var SET = "(?:deixa|deixe|coloca|coloque|bota|bote|poe|ponha|muda|mude|troca|quero|ajusta|pinta)";
+      var SOME = "(?: (?:um pouco|um pouquinho|um tanto|bastante|bem|mais|ainda mais|so um pouco))*";
+      var END = "(?: (?:ai|agora|pra mim|para mim|por favor))*";
+      var PLAY = "(?:no jogo|nos jogos|jogando|no modo jogo|quando eu (?:jogar|estiver jogando|for jogar)|enquanto eu (?:jogo|estiver jogando))";
+      var GOAL = "(?:no gol|nos gols|quando (?:for|sair|tiver|fizer|sai|(?:o|a) (?:meu )?[a-z]+ (?:fizer|marcar))(?: um)?(?: gol)?)";
+      var COLORS = { vermelh: ["vermelha", 16711680], azul: ["azul", 12543], verde: ["verde", 65312], rox: ["roxa", 7995647], lilas: ["lilás", 10510591], ros: ["rosa", 1672e4], laranja: ["laranja", 16736256], cian: ["ciano", 57599], turques: ["turquesa", 65472], dourad: ["dourada", 16752640], amarelo: ["da cor amarela", 16766976] };
+      var WHITES = { amarela: ["amarela", 2700], amareladas: ["amarela", 2700], amarelada: ["amarela", 2700], quente: ["quente", 2700], aconchegante: ["quente", 2700], branc: ["branca", 4500], neutr: ["branca", 4500], normal: ["branca", 4500], fri: ["fria", 6200] };
+      var COLOR = "(?<color>vermelh[ao]s?|azul|azuis|verdes?|rox[ao]s?|violeta|lilas|ros[ao]|rosas|laranja|cian[ao]|turquesa|dourad[ao]s?|amarel(?:as|adas?|os|[ao])|quentes?|aconchegante|branc[ao]s?|neutr[ao]|normal|fri[ao]s?)";
+      var HOW_MUCH = "(?:(?<n>\\d{1,3})(?: ?%| por cento)?|(?:n?o )?(?<most>maximo|talo)|(?:n?o )?(?<least>minimo)|(?:n?a )?(?<half>metade))(?: do brilho| de brilho)?";
+      var colorOf = (said) => {
+        if (said === "azuis") said = "azul";
+        if (said === "violeta") said = "rox";
+        if (/^amarelo/.test(said)) return { color: COLORS.amarelo[1], called: COLORS.amarelo[0] };
+        const white = Object.keys(WHITES).find((stem2) => said.startsWith(stem2));
+        if (white) return { kelvin: WHITES[white][1], called: WHITES[white][0] };
+        const stem = Object.keys(COLORS).find((one) => said.startsWith(one));
+        return { color: COLORS[stem][1], called: COLORS[stem][0] };
+      };
+      var NOT_ROOM = /^(?:tela|telas|monitor|monitores|teclado|mouse|pc|computador|notebook|gabinete|cooler|celular|iphone|carro|sol|lua|dia|dinheiro|mes|(?:minha )?vida|fim .*|jogo|gol)$/;
+      var ACCENTS = { escritorio: "escritório", area: "área", "area de servico": "área de serviço", luminaria: "luminária", sotao: "sótão", irmao: "irmão", irma: "irmã", mae: "mãe", "quarto da mae": "quarto da mãe", "quarto do irmao": "quarto do irmão", "quarto da irma": "quarto da irmã" };
+      var OWN = { abajur: "do", luminaria: "da", lustre: "do", led: "do" };
+      function which({ noun, of, room, all, every }) {
+        const many = Boolean(all || every || /^(?:luzes|lampadas)$/.test(noun));
+        let name = room?.replace(/^(?:meu|minha) /, "") ?? null;
+        if (name && NOT_ROOM.test(name)) return null;
+        if (name && /^(?:casa|casa (?:toda|inteira)|tudo|apartamento)$/.test(name)) return { room: null, many: true };
+        if (!name) {
+          const own = Object.keys(OWN).find((one) => noun.includes(one));
+          if (own) return { room: ACCENTS[own] ?? own, of: OWN[own], many: false };
+          return { room: null, many };
+        }
+        return { room: ACCENTS[name] ?? name, of: of.replace(/^n/, "d").replace(/s$/, ""), many };
+      }
+      var levelOf = ({ n, most, least, half }) => most ? 100 : least ? 1 : half ? 50 : Number(n);
+      var TUNE = "(?:(?:no|com o|ao) (?:ritmo|compasso|som)(?: d(?:a|essa|esta) (?:musica|batida))?|na batida(?: d(?:a|essa) musica)?|com a musica|junto com a musica)";
+      var RULES = [
+        [new RegExp(`^(?:(?:para|pare|parar|tira|desliga|chega)(?: de| com| d)? (?:piscar |dancar |pulsar )?(?:a |as )?(?:luz(?:es)? )(?:d[aeo] )?(?:${TUNE}|dancando|dancar|da musica|da festa)|(?:para|pare) de (?:piscar|dancar|pulsar) (?:a|as) luz(?:es)?|(?:nao )?(?:precisa )?(?:mais )?(?:a )?luz nao danca mais|(?:desliga|para|tira|chega de|acaba com o) (?:o )?modo festa)$`), () => ({ do: "party", on: false })],
+        [new RegExp(`^(?:(?:${SET.slice(3, -1)}|faz|liga|acende|pisca|quero que) )?${THE}${NOUN}${ROOM} (?:(?:pisca(?:r|ndo)?|danca(?:r|ndo)?|pulsa(?:r|ndo)?|mexe(?:r|ndo)?|acompanha(?:r|ndo)?) )?${TUNE}${END}$|^(?:(?:${SET.slice(3, -1)}|faz|liga) )?${THE}${NOUN.replace("noun", "noun2")} (?:(?:pra|para) )?danca(?:r|ndo)?${END}$|^(?:(?:liga|ativa|comeca|bota|coloca) (?:o )?)?modo festa$`), () => ({ do: "party", on: true })],
+        [new RegExp(`^(?:(?:e )?${PLAY},? (?:${SET} )?${LAMP} (?:(?:pr[ao]|para|em|n[ao]|de|com|fica)(?: [ao])? )?(?:cor )?${COLOR}|${SET} ${LAMP.replace(/\(\?<(\w+)>/g, "(?<$12>")} (?:(?:pr[ao]|para|em|n[ao]|de|com)(?: [ao])? )?(?:cor )?${COLOR.replace("<color>", "<color2>")} ${PLAY})$`), (g) => ({ do: "game", on: true, ...colorOf(g.color ?? g.color2) })],
+        [new RegExp(`^(?:nao (?:precisa )?|para de |pare de |nunca (?:mais )?)(?:mex(?:e|a|er)|mud(?:a|e|ar)|troc(?:a|ar))(?: mais)?(?: a cor)?(?: com)? (?:n|d)?${THE}${NOUN} ${PLAY}$`), () => ({ do: "game", on: false })],
+        [new RegExp(`^(?:pode )?(?:muda|mudar|troca|mexe|mexer)(?: a cor)?(?: com)? (?:n|d)?${THE}${NOUN} ${PLAY}$`), () => ({ do: "game", on: true })],
+        [new RegExp(`^(?:nao (?:precisa )?|para de |pare de |nunca (?:mais )?)pisc(?:a|que|ar)(?: mais)? ${THE}${NOUN}(?: ${GOAL})?$`), () => ({ do: "goal", on: false })],
+        [new RegExp(`^(?:pode )?pisc(?:a|que|ar) ${THE}${NOUN} ${GOAL}$|^${GOAL} pisca ${THE}${NOUN.replace("noun", "noun2")}$`), () => ({ do: "goal", on: true })],
+        [new RegExp(`^(?:procur(?:a|ar|e)|ach(?:a|ar|e)|encontr(?:a|ar|e)|busc(?:a|ar)|conect(?:a|ar|e)|configur(?:a|ar))(?: (?:com|n?as|os|minhas|a|o|minha|todas))* (?:luzes|luz|lampadas?|yeelights?)(?: (?:da casa|yeelight|da xiaomi|da yeelight|do quarto))?$`), () => ({ do: "find" })],
+        [/^(?:quais|que) (?:sao )?(?:as )?(?:luzes|lampadas) (?:(?:que )?(?:voce|vc) (?:conhece|tem|achou|controla|sabe)|(?:eu )?tenho|tem(?: (?:em|na) casa)?|(?:estao|tao) (?:acesas|ligadas))$|^(?:mostra|lista) (?:as |minhas )*(?:luzes|lampadas)$|^(?:tem|ficou) alguma (?:luz|lampada) (?:acesa|ligada)$/, () => ({ do: "list" })],
+        [new RegExp(`^${LAMP} (?:esta|ta|ficou) (?:acesa|ligada|apagada|desligada|aceso|ligado)s?$`), () => ({ do: "state" })],
+        [/^esquec(?:e|a|er) (?:as |todas as |minhas )*(?:luzes|lampadas)$/, () => ({ do: "forget" })],
+        [/^(?:chama|chame|renomeia|muda o nome d)(?: )?a (?:luz|lampada) (?:(?:da |do |de )?(?<old>[a-z0-9 ]{1,30}?)) (?:de|para|pra|como) (?:(?:da|do|de) )?(?<name>[a-z0-9 ]{2,30})$/, ({ old, name }) => ({ do: "name", old, room: ACCENTS[name] ?? name })],
+        [new RegExp(`^(?:${SET} )?${LAMP}${SOME} (?:mais (?<warm>quente|amarela|amarelada|aconchegante)|mais (?<cold>fria|branca|azulada))$`), ({ warm }) => ({ do: "white", by: warm ? -900 : 900 })],
+        [new RegExp(`^(?:${SET} )?${LAMP}${SOME.replace("|mais|", "|")} (?:mais |menos )?(?<how>(?<=mais )(?:forte|clara|fraca|escura|alta|baixa)s?|(?<=menos )(?:forte|clara|intensa)s?|fraquinha|baixinha)$`), ({ how }, text) => ({ do: "bright", .../inha$/.test(how) ? { to: 10 } : { by: /mais (?:forte|clara|alta)/.test(text) ? 25 : -25 } })],
+        [new RegExp(`^(?:(?:${SET.slice(3, -1)}|diminui|diminua|abaixa|baixa|aumenta|aumente|sobe|acende|liga) )?(?:o brilho d)?${LAMP} (?:em |com |a |pra |para |ate )?${HOW_MUCH}$`), (g, text) => g.n && !/ (?:em|com|a|pra|para|ate) \d|\d ?%|por cento/.test(text) ? null : levelOf(g) <= 100 ? { do: "bright", to: Math.max(1, levelOf(g)) } : null],
+        [new RegExp(`^(?<way>diminui|diminuir|diminua|abaixa|abaixar|baixa|reduz|escurece|aumenta|aumentar|aumente|sobe|clareia)${SOME} (?:o brilho d)?${LAMP}${SOME}${END}$`), ({ way }) => ({ do: "bright", by: /^(?:aument|sobe|clareia)/.test(way) ? 25 : -25 })],
+        [new RegExp(`^(?:(?:${SET.slice(3, -1)}|acende|liga) )?(?:a cor d)?${LAMP} (?:(?:pr[ao]|para|em|n[ao]|de|com)(?: [ao])? )?(?:cor )?${COLOR}${END}$`), ({ color }) => ({ do: "color", ...colorOf(color) })],
+        [new RegExp(`^(?:pode |quero que voce )?(?:apag(?:a|ar|ue)|deslig(?:a|ar|ue)) ${LAMP}${END}$`), () => ({ do: "off" })],
+        [new RegExp(`^(?:pode |quero que voce )?(?:acend(?:e|er|a)|lig(?:a|ar|ue)) ${LAMP}${END}$`), () => ({ do: "on" })]
+      ];
+      function understandLamp(flat) {
+        if (!/\bmodo festa$|\b(?:luz|luzes|lampadas?|iluminacao|abajur|luminaria|lustre|leds?|yeelights?)\b/.test(flat)) return null;
+        for (const [shape, make] of RULES) {
+          const m = shape.exec(flat);
+          if (!m) continue;
+          const wish = make(m.groups ?? {}, flat);
+          if (!wish) continue;
+          if (["game", "goal", "find", "list", "forget", "name"].includes(wish.do)) return { type: "lamp", ...wish };
+          const where = wish.do === "party" && !m.groups?.room ? { room: null, many: false } : which(m.groups ?? {});
+          return where && { type: "lamp", ...wish, ...where };
+        }
+        return null;
+      }
+      module.exports = { understandLamp };
+    }
+  });
+
+  // ../src/main/handywords.js
+  var require_handywords = __commonJS({
+    "../src/main/handywords.js"(exports, module) {
+      "use strict";
+      var POLITE = "(?: (?:por favor|pra mim|para mim|ai|agora|otto))*";
+      var whole = (...shapes) => new RegExp(`^(?:${shapes.join("|")})${POLITE}$`);
+      var SPEAK = "(?:o )?(?:que|q) (?:eu )?(?:falar|disser|for falando|for dizendo|to falando|estou falando|digo|falo)";
+      var ENGLISH = whole(
+        `(?:escrev(?:e|a|er)|digit(?:a|e|ar))(?: ${SPEAK})? (?:em|no) ingles(?: ${SPEAK})?`,
+        `tradu(?:z|za|zir)(?: e (?:escreve|digita))? ${SPEAK}(?: (?:em|pra|para)(?: o)? ingles)?`,
+        "(?:liga(?:r)? |abre |comeca |quero |modo )?(?:o )?(?:ditado|ditar) (?:em|pra|para)(?: o)? ingles",
+        "eu falo (?:em portugues )?e (?:voce|vc) (?:escreve|digita) em ingles"
+      );
+      var COPY = "(?:copi(?:a|e|ar)|peg(?:a|ue|ar)|extra(?:i|ia|ir)|tir(?:a|e|ar))";
+      var PICTURE = "(?:(?:n?d?ess[ea]|n?d?est[ea]|d?n?[ao]|em) )?(?:tela|imagem|foto|figura|print|video|jogo|slide|pagina)";
+      var WRITTEN = `(?:(?:o )?que (?:esta|ta|tem) escrito|(?:o |esse |este )?texto|as letras)`;
+      var SEIZE = whole(`${COPY} ${WRITTEN}(?: (?:aqui|ali|nisso|disso))?(?: ${PICTURE})?`, `${COPY} (?:o )?texto (?:de uma|da|de) (?:imagem|parte da tela)`);
+      var SCREENFUL = whole(`${COPY} (?:tudo|todo o texto)(?: (?:o )?que (?:esta|ta|tem) escrito)? (?:n?d?a|dessa|nessa) tela(?: (?:toda|inteira))?`, `${COPY} ${WRITTEN} (?:n?d?a) tela (?:toda|inteira)`);
+      var PC = "(?:(?:o |meu )?(?:pc|computador|notebook))";
+      var BYE = "(?:(?:eu )?(?:ja )?(?:vou|to indo|estou indo|tou indo|hora de|partiu) (?:dormir|deitar|pra cama|para a cama|para cama)|fui dormir)";
+      var NIGHT = "(?:boa noite|noite)";
+      var NIGHTS = [
+        [new RegExp(`^(?:${NIGHT} )?${BYE}(?: ${NIGHT})?(?: (?:mas |e )?(?:nao (?:desliga|desligue)|deixa) (?:${PC}|nada)(?: ligado)?)$`), { do: "go", keep: true }],
+        [new RegExp(`^(?:${NIGHT} )?${BYE}(?: ${NIGHT})?(?: (?:e )?(?:pode desligar|desliga) (?:tudo|${PC}))?$`), { do: "go" }],
+        [/^boa noite$/, { do: "go", bare: true }],
+        [new RegExp(`^(?:nao (?:precisa )?(?:mais )?(?:deslig(?:a|ue|ar))(?: mais)?(?: ${PC}| nao)?|cancel(?:a|e|ar) (?:o )?(?:desligamento|desligar)|deixa ${PC} ligado)$`), { do: "cancel" }],
+        [new RegExp(`^(?:(?:no|quando eu (?:falar|disser|der|te der)) boa noite (?:voce )?nao (?:precisa )?deslig(?:a|ue|ar) ${PC}|nao (?:precisa )?deslig(?:a|ue|ar) ${PC} (?:no|quando eu (?:falar|disser|der)) boa noite)$`), { do: "set", off: false }],
+        [new RegExp(`^(?:(?:no|quando eu (?:falar|disser|der|te der)) boa noite (?:voce )?(?:pode )?deslig(?:a|ue|ar) ${PC}|(?:pode )?deslig(?:a|ue|ar) ${PC} (?:no|quando eu (?:falar|disser|der)) boa noite)$`), { do: "set", off: true }]
+      ];
+      var REMIND = "(?:me )?(?:lembr(?:a|e|ar)|avis(?:a|e|ar))(?: me| eu)?(?: que)?(?: (?:de|para|pra|q))?";
+      var OPEN = "(?:abrir|entrar (?:em|n[oa])|ligar|iniciar|for (?:pr[oa]|para [oa]) )";
+      var CLOSE = "(?:fechar|sair d[oae]|desligar|terminar(?: de usar)?|encerrar)";
+      var WHEN = `(?<often>(?:da proxima vez|na proxima vez|assim que|quando|sempre que|toda vez que)) (?:eu )?(?:(?<open>${OPEN})|(?<close>${CLOSE})) ?(?:o |a |os |as |meu |minha )?(?<app>[a-z0-9 +.&-]{2,30}?)|(?<often2>quando|assim que|sempre que|toda vez que) (?:eu )?(?<play>(?:parar|terminar|acabar) de jogar|(?:for|comecar a) jogar)`;
+      var second = (shape) => shape.replace(/\(\?<(\w+)>/g, "(?<$1B>");
+      var MOMENT = new RegExp(`^(?:(?:${WHEN}) ${REMIND} (?<text>.{2,120})|${REMIND} (?<textB>.{2,120}?) (?:${second(WHEN)}))$`);
+      var GAME = /^(?:jogo|jogos|game|joguinho|partida)$/;
+      var COMPUTER = /^(?:pc|computador|notebook|maquina)$/;
+      var NOT_APP = /\b(?:carro|porta|janela|loja|luz|luzes|casa|trabalho|escola|banheiro|reuniao|chamada|aula|forno|fogao|celular|conta|arquivo|site)\b/;
+      function understandMoment(flat, text) {
+        if (/^(?:quais|que|mostra|lista|ver?)(?: (?:sao|os|meus))* lembretes (?:de|dos?|por|com) (?:programas?|apps?|abrir|jogo)$/.test(flat)) return { type: "moment", do: "list" };
+        const off = new RegExp(`^(?:cancela|apaga|esquece|tira|remove) (?:o |os )?(?:lembretes? |aviso )?(?:de |do )?(?:${WHEN})$`).exec(flat);
+        const g = (off ?? MOMENT.exec(flat))?.groups;
+        if (!g) return null;
+        const one = (name) => g[name] ?? g[`${name}B`];
+        const play = one("play");
+        const app = play ? "jogo" : one("app").trim();
+        if (NOT_APP.test(app)) return null;
+        const when = play ? /^(?:for|comecar)/.test(play) ? "open" : "close" : one("open") ? "open" : "close";
+        const what = GAME.test(app) ? "game" : COMPUTER.test(app) ? "pc" : "app";
+        if (what === "pc" && when === "close") return null;
+        if (off) return { type: "moment", do: "cancel", what, app, when };
+        const words = text.trim().replace(/[\s.!]+$/, "").split(/\s+/);
+        const said = one("text").split(" ").length;
+        const all = flat.split(" ").length;
+        const at = flat.split(" ").slice(0).join(" ").lastIndexOf(one("text"));
+        const before = flat.slice(0, at).split(" ").filter(Boolean).length + (words.length - all);
+        const label = (words.length >= all ? words.slice(before, before + said).join(" ") : one("text")).replace(/[,;]+$/, "");
+        return { type: "moment", do: "add", what, app, when, always: /^(?:sempre|toda)/.test(one("often") ?? one("often2")), text: label };
+      }
+      function understandHandy(flat, text) {
+        const bare = flat.replace(/ (?:otto|oto)$/, "").replace(/^(boa noite) (?:otto|oto) /, "$1 ");
+        if (ENGLISH.test(bare)) return { type: "dictate", english: true };
+        if (SCREENFUL.test(bare)) return { type: "screen-text", whole: true };
+        if (SEIZE.test(bare)) return { type: "screen-text", whole: false };
+        const night = NIGHTS.find(([shape]) => shape.test(bare));
+        if (night) return { type: "night", ...night[1] };
+        return understandMoment(bare, text);
+      }
+      module.exports = { understandHandy };
+    }
+  });
+
+  // ../src/main/dailywords.js
+  var require_dailywords = __commonJS({
+    "../src/main/dailywords.js"(exports, module) {
+      "use strict";
+      var DOWNLOADS = "(?:(?:os |a |minha |meus )?(?:pasta )?(?:de |dos |os |meus )*(?:downloads?|donwloads|daunloads|baixados))";
+      var TIDY = "(?:arrum(?:a|e|ar)|organiz(?:a|e|ar)|separ(?:a|e|ar)|ajeit(?:a|e|ar)|dar uma (?:arrumada|organizada) (?:em|nos?|na)|da uma (?:arrumada|organizada) (?:em|nos?|na))";
+      var CLASS = "(?<what>aula|palestra|reuniao|chamada|materia|conteudo|ata|live|apresentacao)";
+      var QUERY = "(?:me (?:pergunta|pergunte|faz (?:umas |algumas )?perguntas|faca (?:umas |algumas )?perguntas|testa|teste|toma|questiona)|(?:faz|faca)(?: umas| algumas)? perguntas(?: pra mim| para mim)?|testa o que eu (?:aprendi|sei)|quero (?:estudar|revisar|treinar)|revisa comigo|estuda comigo)";
+      var ON = "(?:sobre|d[aeo]|n[ao]|com|a|o)";
+      var THIS_FILE = "(?:(?:ess[ea]|est[ea]) (?:pdf|arquivo|documento|apostila|texto|material)|(?:o |a )?(?:pdf|arquivo|apostila) (?:aqui|selecionad[oa]|que (?:eu )?selecionei))";
+      var GET_UP = "(?:levantar|me levantar|esticar as pernas|dar uma levantada|me mexer|fazer uma pausa)";
+      var LOTS = { meia: 0.5, uma: 1, duas: 2, tres: 3, quatro: 4 };
+      var RULES = [
+        [new RegExp(`^(?:desfaz|desfaca|desfazer|volta|desarruma) (?:a )?(?:arrumacao|organizacao)(?: d?(?:${DOWNLOADS}|de downloads))?$|^(?:volta|devolve) (?:${DOWNLOADS}) (?:como (?:estava|era)|pro lugar)$`), () => ({ type: "sort", do: "undo" })],
+        [new RegExp(`^(?:pode )?${TIDY} (?:pra mim |para mim |ai )?${DOWNLOADS}(?: (?:pra|para) mim| ai| por tipo)*$|^(?:os |a |meus |minha )*(?:pasta (?:de )?)?downloads? (?:esta|ta|tao|estao) (?:um[a]? )?(?:bagunca|zona|baguncad[oa]s?)$`), () => ({ type: "sort", do: "start" })],
+        [new RegExp(`^(?:me pergunta|pergunta|repete|quero rever|revisa|rever|vamos rever|bora rever)(?: de novo)?(?: comigo)? (?:o que|as que|as perguntas que|aquelas que) eu errei$`), () => ({ type: "quiz", do: "again" })],
+        [/^(?:para|pare|chega|encerra|acaba|termina)(?: com| de| d)?(?: ?(?:as|me))? (?:perguntas|perguntar)$/, () => ({ type: "quiz", do: "stop" })],
+        [new RegExp(`^${QUERY} (?:${ON} )?${THIS_FILE}$`), () => ({ type: "quiz", do: "start", from: "file", name: null })],
+        [new RegExp(`^${QUERY} (?:${ON} )?(?:o |a )?(?<name>(?:pdf|arquivo|apostila|documento) .{2,60})$`), ({ name }) => ({ type: "quiz", do: "start", from: "file", name })],
+        [new RegExp(`^${QUERY} (?:${ON} )?(?:a |o |ess[ea] |est[ea] |minha )?(?:ultima )?${CLASS}(?: (?:de hoje|de ontem|passada|que (?:eu |voce )?(?:anotei|anotou)))?$`), ({ what }) => ({ type: "quiz", do: "start", from: "meeting", what: ["materia", "conteudo", "ata"].includes(what) ? null : what })],
+        [/^(?:ha |faz |a )?(?:quanto tempo|quantas horas)(?: faz)?(?: que)? (?:eu )?(?:estou|to|tou|fiquei) (?:aqui )?(?:sentad[oa]|parad[oa]|sem levantar|no (?:pc|computador))(?: aqui)?$/, () => ({ type: "stand", do: "time" })],
+        [/^(?:ja )?(?:levantei|me levantei|estiquei as pernas)$/, () => ({ type: "stand", do: "up" })],
+        [new RegExp(`^(?:para|pare|nao precisa|nao quero que voce|nao)(?: mais)?(?: de)? (?:me )?(?:cham(?:a|e|ar)|mand(?:a|e|ar)|lembr(?:a|e|ar)|avis(?:a|e|ar))(?: mais)?(?: (?:pra|para|de|a))? ${GET_UP}$`), () => ({ type: "stand", do: "off" })],
+        [new RegExp(`^(?:me )?(?:cham(?:a|e)|mand(?:a|e)|lembr(?:a|e)|avis(?:a|e))(?: (?:pra|para|de|a))? ${GET_UP}(?: de tempos em tempos| de vez em quando| (?:a )?cada (?:(?<n>\\d+|meia|uma|duas|tres|quatro) )?(?<unit>horas?|minutos?|min)(?<half> e meia)?)$`), ({ n, unit, half }) => ({ type: "stand", do: "on", ...unit && { every: Math.round((LOTS[n] ?? Number(n ?? 1)) * (/^h/.test(unit) ? 60 : 1) + (half ? 30 : 0)) } })]
+      ];
+      function understandDaily(flat) {
+        for (const [shape, make] of RULES) {
+          const m = shape.exec(flat);
+          if (m) return make(m.groups ?? {});
+        }
+        return null;
+      }
+      module.exports = { understandDaily };
+    }
+  });
+
+  // ../src/main/meetingwords.js
+  var require_meetingwords = __commonJS({
+    "../src/main/meetingwords.js"(exports, module) {
+      "use strict";
+      var CALL = "(?<what>chamada|call|reuniao|aula|ligacao|palestra|conversa|entrevista|live|videochamada|video chamada|apresentacao)";
+      var THIS = "(?:(?:ess[ea]|est[ea]|aquel[ea]|a|o|minha|nossa)(?: minha| nossa)? )?";
+      var LAST = "(?:d?a |d?essa |d?ess[ea] )?(?:ultima )?";
+      var RULES = [
+        [new RegExp(`^(?:anota|anote|anotar|transcreve|transcreva|transcrever|escreve|registra|registre|acompanha|acompanhe)(?: (?:tudo )?(?:o )?que (?:falarem|for falado|falam|estao falando|disserem) (?:n?d?[ae]ss[ae]|n?d?a|n?est[ae]))? ${THIS}${CALL}(?: (?:pra|para) mim)?$|^(?:faz|faca|fazer|comeca|comece|inicia|liga|quero) (?:a |uma )?(?:ata|anotacao|transcricao)(?: d?(?:ess[ea]|est[ea]|[aeo]|uma) ${CALL.replace("what", "b")})?$|^(?:comeca|comece|pode comecar) a (?:anotar|transcrever)(?: ${THIS}${CALL.replace("what", "c")})?$`), ({ what, b, c }) => ({ do: "start", what: what ?? b ?? c ?? null })],
+        [new RegExp(`^(?:para|pare|parar|pode parar|chega|termina|terminar|encerra|encerrar|finaliza|acaba)(?: de| com)?(?: a)? (?:anotar|transcrever|ata|anotacao|transcricao)(?: .{0,30})?$|^(?:fim|fecha)(?: d)?a (?:ata|anotacao)$`), () => ({ do: "stop" })],
+        // Só com uma ata aberta: "acabou a reunião" também tira do modo ocupado.
+        [new RegExp(`^(?:a )?${CALL} (?:acabou|terminou|encerrou)$|^(?:acabou|terminou) (?:a )?${CALL.replace("what", "b")}$`), () => ({ do: "over" })],
+        [new RegExp(`^(?:resume|resuma|resumir|faz (?:um |o )?resumo)(?: d)?(?: )?${LAST}(?:${CALL}|ata)$|^o que (?:foi |ficou |a gente )?(?:combinad[oa]|combinamos|decidid[oa]|acertad[oa]|falad[oa]|decidimos) (?:n|d)(?:a|ess[ea]) (?:ultima )?${CALL.replace("what", "b")}$`), () => ({ do: "summary" })],
+        [new RegExp(`^(?:mostra|mostrar|abre|abrir|ve|ver|quero ver|cade|le) (?:as |a )?(?:minhas |ultimas |ultima )?(?<many>atas|transcricoes)$`), () => ({ do: "list" })],
+        [new RegExp(`^(?:mostra|mostrar|abre|abrir|ve|ver|quero ver|cade|le) (?:a )?(?:ultima )?(?:ata|transcricao)(?: d[ae] ${CALL})?$`), () => ({ do: "show" })],
+        [new RegExp(`^(?:apaga|apague|apagar|exclui|joga fora) (?:a )?(?:ultima )?(?:ata|transcricao)(?: d[ae] ${CALL})?$`), () => ({ do: "erase" })]
+      ];
+      function understandMeeting(flat, on = false) {
+        for (const [shape, make] of RULES) {
+          const m = flat.match(shape);
+          const wish = m && make(m.groups ?? {});
+          if (wish) return wish.do === "over" ? on ? { type: "meeting", do: "stop" } : null : { type: "meeting", ...wish };
+        }
+        return null;
+      }
+      module.exports = { understandMeeting };
+    }
+  });
+
+  // ../src/main/wearwords.js
+  var require_wearwords = __commonJS({
+    "../src/main/wearwords.js"(exports, module) {
+      "use strict";
+      var THING = "(?:bone|chapeu|faixa(?: d[oa] (?:meu )?[a-z]+)?|oculos(?: escuros?)?|acessorios?|roupas?|enfeites?)";
+      var RULES = [
+        [new RegExp(`^(?:tira|tire|tirar|nao usa|nao use|para de usar|guarda)(?: (?:ess[ea]s?|est[ea]s?|[oa]s?|seus?|suas?|todos os))* ${THING}$|^(?:sem|nao quero) ${THING}$`), "off"],
+        [new RegExp(`^(?:poe|coloca|coloque|veste|vista|usa|use|pode usar|volta a usar|bota)(?: de volta)?(?: (?:[oa]s?|seus?|suas?|um|uma))* ${THING}(?: de volta| de novo)?$`), "on"],
+        [new RegExp(`^(?:quais|que) ${THING}(?: (?:e que )?(?:voce|vc) (?:tem|usa|ganha|pode usar)| existem| tem)?$|^(?:mostra|quais sao)(?: os)?(?: seus)? acessorios$|^como (?:e que )?(?:voce|vc|eu)? ?(?:ganha|ganho|consegue|consigo|libera|libero|desbloqueio)(?: [oa]s?| um| uma)? ${THING}$|^por ?que (?:voce|vc) (?:esta|ta) (?:de|com|usando)(?: [oa]s?)? ${THING}$`), "show"]
+      ];
+      function understandWear(flat) {
+        const found = RULES.find(([shape]) => shape.test(flat));
+        return found ? { type: "wear", do: found[1] } : null;
+      }
+      module.exports = { understandWear };
+    }
+  });
+
   // ../src/main/carewords.js
   var require_carewords = __commonJS({
     "../src/main/carewords.js"(exports, module) {
@@ -9315,6 +9698,8 @@ $p = Get-Process -Name 'Abre ai' -ErrorAction SilentlyContinue | Where-Object { 
         [/^(?:no jogo|nos jogos|quando eu (?:jogar|estiver jogando|for jogar)) (?:coloca|usa|bota|poe|deixa|quero) a tela (?<name>.+?)(?: (?:no|do) (?:aqua|(?:water ?)?cooler))?$/, ({ name }) => ({ type: "game-mode", do: "screen", name })],
         [/^(?:quanto(?: tempo)?|quantas horas) (?:eu )?(?:(?:ja )?joguei|(?:to|estou|tou) jogando)(?: (?<when>hoje|(?:n?essa|n?esta|na) semana))?$/, ({ when }) => ({ type: "game-mode", do: "time", week: /semana/.test(when ?? "") })],
         [new RegExp(`^(?:salv(?:a|e|ar)|grav(?:a|e|ar)|guard(?:a|e|ar)|clip(?:a|e|ar)|captur(?:a|e|ar)|registr(?:a|e|ar)) ${THIS} ${PLAY}(?: (?:ai|agora|do jogo))?$|^clip(?:a|ar)(?: (?:isso|essa|ai))*$|^(?:salva|grava|guarda) (?:os |o )?ultim[oa]s? (?:\\d+ |trinta )?(?:segundos?|minutos?)(?: d[oe] jogo)?$`), () => ({ type: "clip", do: "save" })],
+        [/^(?<off>para de|nao(?: precisa)?|nunca|pode|quero que voce|quero que)? ?(?:salv(?:a|e|ar)|grav(?:a|e|ar)|guard(?:a|e|ar)) (?:mais )?(?:(?:as )?(?:minhas )?(?:melhores )?jogadas|(?:os )?(?:meus )?(?:aces?|clipes)) (?:sozinho|sozinhas|automaticamente|automatico)$/, ({ off }) => ({ type: "clip", do: "auto", on: !/^(?:para|nao|nunca)/.test(off ?? "") })],
+        [/^(?:mostra|mostrar|abre|ve|ver|cade|quais (?:foram|sao)|quero ver) (?:as |os )?(?:minhas |meus )?(?:melhores (?:jogadas|momentos|lances|clipes)|aces)$/, () => ({ type: "clip", do: "best" })],
         [new RegExp(`^(?:manda|mande|envia|passa|joga) ${THIS} ${PLAY} ${PHONE}$|^(?:manda|envia|passa) ${PHONE} ${THIS} ${PLAY}$`), () => ({ type: "clip", do: "send" })],
         [new RegExp(`^(?:mostra|mostrar|abre|abrir|ve|ver|cade|quero ver) (?:as |os |todas as |todos os )?(?:minhas |meus )?(?:jogadas|clipes|clips|lances)(?: salv[ao]s| gravad[ao]s)?$`), () => ({ type: "clip", do: "folder" })],
         [new RegExp(`^(?:mostra|abre|ve|ver|quero ver|toca) ${THIS} (?:jogada|clipe?|clip|lance)$`), () => ({ type: "clip", do: "open" })]
@@ -9542,6 +9927,7 @@ $p = Get-Process -Name 'Abre ai' -ErrorAction SilentlyContinue | Where-Object { 
       var DAYS = { hoje: 0, agora: 0, "do dia": 0, amanha: 1, ontem: -1 };
       var SHOW = /^(?:me )?(?:mostra|mostre|fala|fale|diz|diga|ve|veja|quero ver)(?: ai)? (?=(?:os?|as?|quais|quanto|como|quem|quantas|minhas?|jogos?|placar(?:es)?|resultados?|proximo) )/;
       var MINE = [
+        ["trend", /^(?:como )?(?:eu )?(?:estou|to|tou|ando) (?:evoluindo|melhorando|subindo|piorando|caindo|progredindo)$|^(?:qual (?:e |foi )?|como (?:esta|anda|vai) )?(?:[ao] )?minha evolucao$|^(?:qual (?:e )?)?(?:o )?(?:meu )?(?:melhor|pior) (?:mapa|horario|hora)(?: (?:pra|para) (?:mim|eu jogar|jogar))?$|^(?:em )?(?:que|qual) (?:mapa|horario|hora) (?:que )?eu (?:jogo|vou) (?:melhor|pior|mais)$|^(?:eu )?(?:melhorei|piorei)$/],
         ["off", /^(?:para|pare|parar|pode parar|deixa) de (?:acompanhar|seguir|mostrar) (?:as )?minhas? partidas?$/],
         ["on", /^(?:acompanha|acompanhe|acompanhar|segue|siga|mostra)(?: as)? minhas? partidas?(?: na ilha)?$/],
         ["last", /^(?:como|quanto) (?:foi|ficou|terminou) (?:a )?(?:minha )?ultima(?: partida)?$|^(?:a )?minha ultima partida$|^(?:eu )?ganhei(?: a ultima)?(?: partida)?$/],
@@ -10531,6 +10917,15 @@ ${said.otto}` : said.otto, at, by };
       var { understandMemory, answerMemory } = require_memorytalk();
       var { understandRoutine } = require_routinewords();
       var { understandText, understandCopies } = require_textwords();
+      var { understandSound } = require_soundwords();
+      var { understandResume } = require_resumewords();
+      var { understandPage } = require_pagewords();
+      var { understandCaption } = require_captionwords();
+      var { understandLamp } = require_lampwords();
+      var { understandHandy } = require_handywords();
+      var { understandDaily } = require_dailywords();
+      var { understandMeeting } = require_meetingwords();
+      var { understandWear } = require_wearwords();
       var { understandCare } = require_carewords();
       var { understandGame } = require_gamewords();
       var { understandPrint } = require_printwords();
@@ -11711,16 +12106,28 @@ ${said.otto}` : said.otto, at, by };
       }
       var READ_IT = /^(?:otto )?(?:le|leia|ler|pode ler)(?: (?:isso|essa|aqui|ai|em voz alta|(?:pra|para) mim|essa mensagem|a mensagem))*$/;
       var dictates = (text) => /^[^:\n]{1,60}:/.test(text) && Boolean(wantsMessage(text)?.to);
+      var spare = (phrase) => flatten(clean(phrase)).replace(/[.,:](?!\d)/g, " ").replace(/\s+/g, " ").trim();
+      function understandNew(flat, text, { apps = [], noting = false }) {
+        const bare = flat.replace(/[.,:](?!\d)/g, " ").replace(/\s+/g, " ").trim();
+        const known = (name) => apps.some((one) => plain(one.name).toLowerCase() === name || name.length > 3 && plain(one.name).toLowerCase().split(/[^a-z0-9]+/).includes(name));
+        const link = text.match(/https?:\/\/[^\s"<>]+/i)?.[0] ?? null;
+        const page = link ? flatten(clean(text.replace(link, " "))).replace(/\s+/g, " ").trim().replace(/^otto /, "") : flat;
+        return understandMeeting(bare, noting) ?? understandCaption(bare) ?? understandDaily(bare) ?? understandHandy(bare, text) ?? understandLamp(bare) ?? understandResume(bare) ?? understandWear(bare) ?? understandPage(page.replace(/\br\$ ?/g, "r "), link) ?? understandSound(bare, known);
+      }
       function understand(said, options = {}) {
         const text = said.normalize("NFC");
         const message = options.voice || dictates(text) ? null : pasted(text);
         if (message) return message;
-        const routine = options.routines && understandRoutine(text, { routines: options.routines, known: (phrase) => understandRest(phrase, options) });
+        const festa = options.tools && /\bmodo festa\W*$/i.test(text) && !options.routines?.some(({ name }) => /festa/i.test(name ?? "")) && understandLamp(spare(text));
+        if (festa) return festa;
+        const routine = options.routines && understandRoutine(text, { routines: options.routines, known: (phrase) => options.tools && understandLamp(spare(phrase)) || understandRest(phrase, options) });
         if (routine) return routine;
         const debt = understandOwed(text, options.owing ?? {});
         if (debt) return debt;
         const flat = options.tools && flatten(clean(text)).replace(/\s+/g, " ").trim().replace(/^(?:(?:ei|oi|o) )?otto |^por favor | por favor$/g, "");
-        const own = flat && (understandCare(flat) ?? understandGame(flat) ?? understandAgenda(flat) ?? understandCopies(flat) ?? understandBusy(flat) ?? (options.reading ? null : understandText(flat)));
+        const lamp = !options.tools && understandLamp(spare(text));
+        if (lamp) return lamp;
+        const own = flat && (understandNew(flat, text, options) ?? understandCare(flat) ?? understandGame(flat) ?? understandAgenda(flat) ?? understandCopies(flat) ?? understandBusy(flat) ?? (options.reading ? null : understandText(flat)));
         if (own) return own;
         const print = flat && !options.reading && understandPrint(flat, text);
         if (print) return print.words ? { ...print, rest: print.send ? understandSend(text, (phrase) => understandRest(phrase, options)) : understandRest(text, options) } : print;
@@ -11767,7 +12174,14 @@ ${said.otto}` : said.otto, at, by };
         if (!tab) return wish;
         return wish ? { ...wish, tab } : { type: "reader-accounts", tab };
       }
+      var MEANWHILE = /* @__PURE__ */ new Set(["media", "volume", "time", "timer", "lock", "quiz", "stand", "sort", "lamp", "caption", "cs-mine", "brightness", "meeting", "game-mode"]);
+      function answerQuiz(text, options) {
+        const reply = understand(text, options);
+        if (reply?.type === "cancel") return { type: "quiz", do: "stop" };
+        return MEANWHILE.has(reply?.type) ? reply : { type: "quiz", do: "answer", text };
+      }
       function answer(half, text, options) {
+        if (half.quiz) return answerQuiz(text, options);
         const own = answerFirst(half, text) ?? (half.money?.choose && chooseContas(half, text));
         if (own) return own;
         if (half.memory) return answerMemory(half.memory, text, options.now) ?? understand(text, options);
@@ -12143,7 +12557,7 @@ ${said.otto}` : said.otto, at, by };
         }
         /** O que ele perguntou, enquanto vale. Com duas perguntas em aberto, a de gastar é de quem a ouviu: no painel ou na conversa por voz. */
         asked(spoken) {
-          const [pending, late] = [this.pending, this.late].map((one) => one?.at > this.now() - ANSWER_WITHIN ? one : null);
+          const [pending, late] = [this.pending, this.late].map((one) => one?.at > this.now() - (one?.half?.quiz ? 5 : 1) * ANSWER_WITHIN ? one : null);
           return late && (!pending || late.spoken === spoken) ? late : pending;
         }
         /** A pessoa está mexendo no cartão da pergunta: ela continua valendo. */
@@ -12228,7 +12642,7 @@ ${said.otto}` : said.otto, at, by };
           if (byAi && confirm) this.pending = null;
           else if (half || confirm || city) this.pending = this.hold({ half, confirm, city, question, shown: result }, spoken);
           if (confirm) shown.once = true;
-          if (city || half?.question === result.say && !confirm && !rows && !buttons && !half.yes && !half.options && !half.apps && !half.money && half.needs !== "amount") {
+          if (city || half?.question === result.say && !confirm && !rows && !buttons && !half.yes && !half.options && !half.apps && !half.money && !half.quiz && half.needs !== "amount") {
             shown.early = true;
             this.pending.early = true;
           }
@@ -12779,6 +13193,8 @@ ${said.otto}` : said.otto, at, by };
           this.jokes = 0;
           this.aqua = null;
           this.game = this.clip = this.prints = null;
+          this.speakers = this.resume = this.pages = this.meeting = this.wardrobe = this.captions = this.sorter = this.quiz = this.caretaker = this.lamps = null;
+          this.english = this.seize = this.moments = this.night = this.englishReady = null;
           this.opening = null;
           this.myapps = null;
           this.does = {
@@ -12815,7 +13231,7 @@ ${said.otto}` : said.otto, at, by };
             toasts: (w, options) => this.toasts?.plan(w, options) ?? null,
             "full-access": (w) => this.fullAccess(w),
             status: (w) => this.status(w),
-            dictate: () => this.dictate ? (this.dictate(), { say: "", title: "Pode ditar.", quiet: true }) : { say: "Aqui eu não consigo escrever nos outros programas." },
+            dictate: ({ english = false }, options) => this.dictate ? english && this.english?.plan({ ...options, go: () => this.englishReady?.() }) || (this.dictate({ english }), { say: "", title: english ? "Pode falar em português." : "Pode ditar.", quiet: true }) : { say: "Aqui eu não consigo escrever nos outros programas." },
             routine: (w, options) => this.routines?.plan(w, options) ?? null,
             brief: () => this.brief?.ask() ?? null,
             week: ({ which }) => this.wallet ? week({ money: this.wallet.money, owed: this.owed }, { which }) : null,
@@ -12823,6 +13239,25 @@ ${said.otto}` : said.otto, at, by };
             "game-mode": (w) => this.game?.plan(w) ?? { say: "Isso só funciona no Windows." },
             clip: (w, options) => this.clip?.plan(w, options) ?? { say: "Isso só funciona no Windows." },
             "find-print": (w, options) => this.prints?.plan(w, options) ?? (w.rest ? this.run(w.rest, options) : { say: "Isso só funciona no Windows." }),
+            speakers: (w) => this.speakers?.plan(w) ?? { say: "Isso só funciona no Windows." },
+            resume: (w, options) => this.resume?.plan(w, options) ?? { say: "Isso só funciona no Windows." },
+            "page-watch": (w, options) => this.pages?.plan(w, options) ?? null,
+            meeting: (w, options) => this.meeting?.plan(w, options) ?? { say: "Isso só funciona no Windows." },
+            caption: (w, options) => this.captions?.plan(w, options) ?? { say: "Isso só funciona no Windows." },
+            sort: (w, options) => this.sorter?.plan(w, options) ?? { say: "Isso só funciona no computador." },
+            quiz: (w, options) => this.quiz?.plan(w, options) ?? { say: "Isso só funciona no computador." },
+            stand: (w) => this.caretaker?.plan(w) ?? { say: "Isso só funciona no computador." },
+            lamp: (w, options) => this.lamps?.plan(w, options) ?? { say: "Isso só funciona no computador." },
+            "screen-text": (w, options) => this.seize?.plan(w, options) ?? { say: "Isso só funciona no computador." },
+            moment: (w) => this.moments?.plan(w) ?? { say: "Isso só funciona no computador." },
+            night: (w) => !this.night || w.bare && !this.night.late ? this.chat({ type: "chat", topic: "night" }) : this.night.plan(w),
+            wear: (w) => this.wardrobe?.plan(w) ?? null,
+            "open-url": async ({ url }) => {
+              const link = this.pages?.address(url);
+              if (!link) throw new Error("Esse endereço não parece certo.");
+              await this.pc.openUrl(link);
+              return { say: "Abri no navegador.", quiet: true };
+            },
             agenda: (w) => this.agenda?.plan(w) ?? null,
             football: async (w) => {
               if (w.do === "stop" && this.cs?.stop()) return { say: "Parei de acompanhar o jogo." };
@@ -12855,7 +13290,7 @@ ${said.otto}` : said.otto, at, by };
             help: () => this.help(),
             ai: (w, options) => this.models.run(w, options),
             wake: () => ({ say: "Oi! O que você quer?", wake: true, early: true }),
-            cancel: ({ say = "Tudo bem." }) => ({ say, cancel: true }),
+            cancel: ({ say = "Tudo bem." }) => this.night?.pending ? { ...this.night.cancel(), cancel: true } : { say, cancel: true },
             ask: (half) => this.opening && (half.recent || half.yes) ? this.opening.question(half) : { say: half.question, half }
           };
           for (const type of Object.keys(wallet?.does ?? {})) this.does[type] = (w, options) => this.money(w, options);
@@ -13053,7 +13488,7 @@ ${said.otto}` : said.otto, at, by };
         /** O que está ligado agora, para quem interpreta a frase (ver HABITS em requests.js). */
         habits() {
           const focus = this.focus?.view();
-          return { tools: Boolean(this.care), routines: this.routines?.list() ?? null, focus: focus && (focus.paused ? "paused" : "running"), playing: Boolean(this.bridge.state.media?.playing), water: Boolean(this.water?.view().on), weather: this.weather?.recent ?? null, inbox: Boolean(this.messages?.reading), pilot: Boolean(this.access?.ready), chats: this.messages?.linked ? { front: Boolean(this.messages.inSight()) } : null, fresh: this.wallet?.fresh() ?? null, noted: Boolean(this.wallet?.noted), owing: this.owed && { known: this.owed.names(), fresh: this.owed.fresh() && this.owed.last.at >= (this.wallet?.last?.at ?? 0) }, contas: this.wallet?.names?.() ?? null, ...this.memory?.habits(this.wallet?.last?.at), ...this.talks?.habits(), due: this.timers?.items?.map(({ label }) => label), ...this.myapps?.habits(), toasts: this.toasts?.habits() ?? null };
+          return { tools: Boolean(this.care), noting: Boolean(this.meeting?.on), routines: this.routines?.list() ?? null, focus: focus && (focus.paused ? "paused" : "running"), playing: Boolean(this.bridge.state.media?.playing), water: Boolean(this.water?.view().on), weather: this.weather?.recent ?? null, inbox: Boolean(this.messages?.reading), pilot: Boolean(this.access?.ready), chats: this.messages?.linked ? { front: Boolean(this.messages.inSight()) } : null, fresh: this.wallet?.fresh() ?? null, noted: Boolean(this.wallet?.noted), owing: this.owed && { known: this.owed.names(), fresh: this.owed.fresh() && this.owed.last.at >= (this.wallet?.last?.at ?? 0) }, contas: this.wallet?.names?.() ?? null, ...this.memory?.habits(this.wallet?.last?.at), ...this.talks?.habits(), due: this.timers?.items?.map(({ label }) => label), ...this.myapps?.habits(), toasts: this.toasts?.habits() ?? null };
         }
         // ---------- previsão do tempo ----------
         async forecast(wish, { wait = () => {
@@ -16045,7 +16480,7 @@ ${known}` : SYSTEM;
         "app-missing": ({ name }) => `Ainda não sei abrir ${name || "esse aplicativo"} no iPhone.`,
         roam: () => "No iPhone eu moro na ilha, e a Apple não me deixa passear.",
         come: () => "Estou aqui na ilha.",
-        help: () => "Faço timer e lembrete, anoto gastos e quem te deve, faço o resumo da semana, notas e compras, digo a previsão do tempo, o dólar e as notícias, confiro se uma mensagem é golpe, faço contas, lembro do que você me conta e converso. Também viro bicho e mudo de cor."
+        help: () => "Faço timer e lembrete, anoto gastos e quem te deve, faço o resumo da semana, notas e compras, digo a previsão do tempo, o dólar e as notícias, confiro se uma mensagem é golpe, faço contas, lembro do que você me conta e converso. Com o computador ligado, também acendo e apago as luzes. Viro bicho e mudo de cor."
       };
       var SCAM = "https://oveelhafps-bit.github.io/e-golpe/";
       var PRIVACY = "Só ouço quando você me chama, e o microfone fecha quando você termina. O que eu não resolvo sozinho vai, em texto, para a IA da chave que você pôs.";
@@ -16120,6 +16555,7 @@ ${known}` : SYSTEM;
         const scam = ({ text = "" }) => ({ say: "Vou conferir no É golpe?.", check: text });
         Object.assign(skills.does, { scam, "scam-ask": scam });
         for (const [type, end, say] of [["scam-help", "#cai", "Abri o É golpe? para ajudar. Conte lá o que aconteceu."], ["scam-open", "", "Abrindo o É golpe?."]]) skills.does[type] = async () => (casa.abre(SCAM + end, ""), { say });
+        skills.does.lamp = () => ({ say: 'Quem fala com as luzes é o Otto do computador. Ligue os dois nos ajustes dele, em "Otto do iPhone".' });
         skills.does.help = () => ({ say: INSTEAD.help() });
         skills.does.chat = (wish) => wish.topic === "privacy" ? { say: PRIVACY } : chat(wish);
         const run = skills.run.bind(skills);
