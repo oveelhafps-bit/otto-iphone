@@ -20,7 +20,7 @@ xcrun simctl spawn "$ID" log show --last 2m --style compact --predicate 'eventMe
 pede -folha settings; foto 4-ajustes
 # A pergunta do alarme fica na tela mesmo depois de fechar o app: quem responde é a prova, e por isso ela vem antes.
 xcrun simctl terminate "$ID" br.otto.iphone
-xcodebuild test -project Otto.xcodeproj -scheme Otto -configuration Debug -destination "id=$ID" -derivedDataPath "$RUNNER_TEMP/s" -resultBundlePath "$RUNNER_TEMP/p.xcresult" ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- 2>&1 | grep -E "error:|Test Case|TEST|failed" | tee sai/prova.txt
+xcodebuild test -project Otto.xcodeproj -scheme Otto -configuration Debug -destination "id=$ID" -derivedDataPath "$RUNNER_TEMP/s" -resultBundlePath "$RUNNER_TEMP/p.xcresult" ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- 2>&1 | grep --line-buffered -E "error:|Test Case|TEST|failed" | tee sai/prova.txt
 xcrun xcresulttool export attachments --path "$RUNNER_TEMP/p.xcresult" --output-path "$RUNNER_TEMP/fotos"
 python3 - "$RUNNER_TEMP/fotos" <<'P'
 import json, shutil, sys
