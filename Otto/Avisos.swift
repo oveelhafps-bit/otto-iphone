@@ -95,8 +95,12 @@ import UserNotifications
     }
 
     static func name(_ label: String?) -> String {
-        guard let label, let first = label.first else { return "" }
-        return first.uppercased() + label.dropFirst()
+        guard var name = label, !name.isEmpty else { return "" }
+        for article in ["o ", "a ", "os ", "as "] where name.lowercased().hasPrefix(article) && name.count > article.count + 1 {
+            name.removeFirst(article.count) // "timer para o macarrão"
+            break
+        }
+        return name.prefix(1).uppercased() + name.dropFirst()
     }
 
     nonisolated func userNotificationCenter(_: UNUserNotificationCenter, willPresent _: UNNotification) async -> UNNotificationPresentationOptions { [.sound, .banner] }

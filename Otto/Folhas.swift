@@ -27,17 +27,18 @@ struct Coisas: View {
             notes("Notas", nil, "Diga “anota que a vaga é a 42”.")
             Section("O que eu lembro de você") {
                 if things.memory.isEmpty { empty("Diga “lembra que eu não como carne”.") }
-                ForEach(things.memory) { Text(Avisos.name($0.text)) }.onDelete { remove("memory-remove", $0.map { things.memory[$0].id }) }
+                ForEach(things.memory) { Text($0.text) }.onDelete { remove("memory-remove", $0.map { things.memory[$0].id }) }
             }
         }
         .fontDesign(.rounded)
+        .contentMargins(.top, 34, for: .scrollContent)
     }
 
     private func notes(_ name: String, _ list: String?, _ tip: String) -> some View {
         let items = otto.things.notes.filter { $0.list == list }
         return Section(name) {
             if items.isEmpty { empty(tip) }
-            ForEach(items) { Text(Avisos.name($0.text)) }.onDelete { remove("note-remove", $0.map { items[$0].id }) }
+            ForEach(items) { Text($0.text) }.onDelete { remove("note-remove", $0.map { items[$0].id }) }
         }
     }
 
@@ -80,6 +81,7 @@ struct Ajustes: View {
             }
         }
         .fontDesign(.rounded)
+        .contentMargins(.top, 34, for: .scrollContent)
     }
 
     private func form(_ id: String, _ name: String) -> some View {

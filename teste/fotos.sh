@@ -16,6 +16,15 @@ pede -folha settings; foto 4-ajustes
 pede -pede "vira uma capivara|fica azul|timer de 10 minutos para o macarrão"; foto 5-timer
 xcrun simctl launch "$ID" com.apple.Preferences; sleep 3; foto 6-ilha-timer
 pede -folha things; foto 7-coisas
-xcrun simctl spawn "$ID" log show --last 6m --style compact --predicate 'process == "Otto" OR process == "OttoIlha"' 2>/dev/null | grep -iE "error|fault|crash" | tail -80 > sai/registro.txt
+xcrun simctl terminate "$ID" br.otto.iphone; xcrun simctl uninstall "$ID" br.otto.iphone
+xcodebuild test -project Otto.xcodeproj -scheme Otto -configuration Debug -destination "id=$ID" -derivedDataPath "$RUNNER_TEMP/s" -resultBundlePath "$RUNNER_TEMP/p.xcresult" ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- 2>&1 | grep -E "error:|Test Case|TEST|failed" | tee sai/prova.txt
+xcrun xcresulttool export attachments --path "$RUNNER_TEMP/p.xcresult" --output-path "$RUNNER_TEMP/fotos"
+python3 - "$RUNNER_TEMP/fotos" <<'P'
+import json, shutil, sys
+for test in json.load(open(sys.argv[1] + '/manifest.json')):
+    for one in test['attachments']:
+        name = one['suggestedHumanReadableName']
+        if name[1:2] == '-': shutil.copy(sys.argv[1] + '/' + one['exportedFileName'], 'sai/' + name.split('_')[0] + '.png')
+P
 ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i otto && cp ~/Library/Logs/DiagnosticReports/*tto* sai/
 true

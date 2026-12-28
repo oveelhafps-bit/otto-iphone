@@ -55,6 +55,17 @@ targets:
         NSSupportsLiveActivities: true
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+  OttoProva:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Prova]
+    dependencies:
+      - target: Otto
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: br.otto.iphone.prova
+        GENERATE_INFOPLIST_FILE: "YES"
 schemes:
   Otto:
-    build: { targets: { Otto: all } }
+    build: { targets: { Otto: all, OttoProva: [test] } }
+    test: { targets: [OttoProva] }

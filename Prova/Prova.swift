@@ -1,0 +1,74 @@
+import XCTest
+
+/// Usa o Otto como uma pessoa, na tela e na ilha, e fotografa cada passo.
+@MainActor final class Prova: XCTestCase {
+    private let app = XCUIApplication()
+    private let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+
+    private func photo(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        (shot.name, shot.lifetime) = (name, .keepAlways)
+        add(shot)
+    }
+
+    private func ask(_ text: String) {
+        app.terminate()
+        app.launchArguments = ["-pede", text]
+        app.launch()
+    }
+
+    private func openIsland() {
+        home.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0)).withOffset(.init(dx: 0, dy: 32)).press(forDuration: 1.2)
+        sleep(1)
+    }
+
+    func testIsland() {
+        continueAfterFailure = true
+        ask("vira um gato|fica rosa")
+        sleep(4)
+        XCUIDevice.shared.press(.home)
+        sleep(2)
+        openIsland()
+        photo("a-ilha-aberta")
+
+        ask("timer de 1 minuto para o chá")
+        let allow = home.buttons["Allow"]
+        if allow.waitForExistence(timeout: 6) { allow.tap() }
+        sleep(1)
+        photo("b-app-timer")
+        XCUIDevice.shared.press(.home)
+        sleep(1)
+        openIsland()
+        photo("c-timer-aberto")
+        let pause = home.buttons["Pausar"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 3), "Pausar não apareceu")
+        if pause.exists { pause.tap() }
+        let go = home.buttons["Continuar"]
+        XCTAssertTrue(go.waitForExistence(timeout: 6), "Pausar não pausou")
+        photo("d-pausado")
+        if go.exists { go.tap() }
+        XCTAssertTrue(pause.waitForExistence(timeout: 6), "Continuar não continuou")
+        XCUIDevice.shared.press(.home)
+        sleep(50)
+        photo("e-tocou")
+        sleep(8)
+        openIsland()
+        photo("f-acabou")
+        let again = home.buttons["Em 10 min"]
+        XCTAssertTrue(again.waitForExistence(timeout: 3), "O fim do timer não mostrou os botões")
+        if again.exists { again.tap() }
+        sleep(2)
+        photo("g-de-novo")
+
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+        app.buttons["Falar"].tap()
+        for name in ["Allow", "OK", "Allow"] where home.buttons[name].waitForExistence(timeout: 4) { home.buttons[name].tap() }
+        sleep(2)
+        photo("h-ouvindo")
+        sleep(8)
+        photo("i-depois-de-ouvir")
+        XCTAssertEqual(app.state, .runningForeground, "O app caiu ao ouvir")
+    }
+}

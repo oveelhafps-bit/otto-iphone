@@ -12,7 +12,7 @@ concurrency:
 jobs:
   app:
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - run: which xcodegen || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
@@ -26,7 +26,7 @@ jobs:
       - name: Fotos no simulador
         if: ${{ !cancelled() && hashFiles('sai/Otto.ipa') != '' }}
         continue-on-error: true
-        timeout-minutes: 12
+        timeout-minutes: 16
         run: bash teste/fotos.sh
       - name: Publica
         if: ${{ !cancelled() && hashFiles('sai/Otto.ipa') != '' }}
