@@ -1,0 +1,184 @@
+import AppIntents
+import SwiftUI
+
+/// O Otto inteiro: o que ele sabe, o que está fazendo e quem ele chama.
+@MainActor @Observable final class Otto {
+    static let shared = Otto()
+    enum Mood { case rest, hearing, thinking }
+
+    private(set) var things = Things()
+    private(set) var mood = Mood.rest
+    private(set) var heard = ""
+    private(set) var reply: Reply?
+    private(set) var level = 0.0
+    let looks: Looks
+    var pet: (String) -> Void = { _ in } // um gesto do bicho, em bicho/vivo.js
+
+    var aloud = UserDefaults.standard.object(forKey: "falar") as? Bool ?? true { didSet { UserDefaults.standard.set(aloud, forKey: "falar") } }
+    var stay = UserDefaults.standard.object(forKey: "ficar") as? Bool ?? true { didSet { UserDefaults.standard.set(stay, forKey: "ficar"); refresh() } }
+
+    @ObservationIgnored private let brain = Cerebro()
+    @ObservationIgnored private let ear = Escuta()
+    @ObservationIgnored private let mouth = Fala()
+    @ObservationIgnored private let warnings = Avisos()
+    @ObservationIgnored private var working: Task<Void, Never>?
+    @ObservationIgnored private var syncing: Task<Void, Never>?
+
+    private init() {
+        brain.start()
+        looks = brain.looks() ?? Looks(creatures: [], colors: [])
+        brain.changed = { [weak self] data in self?.changed(data) }
+        brain.rang = { [weak self] data in self?.rang(data) }
+        brain.open = { app, site in
+            guard let url = URL(string: app) else { return }
+            UIApplication.shared.open(url) { ok in if !ok, let url = URL(string: site) { UIApplication.shared.open(url) } }
+        }
+        brain.keys(Chaves.all())
+        ear.heard = { [weak self] in self?.heard = $0 }
+        ear.level = { [weak self] in self?.level = $0 }
+        warnings.act = { [weak self] in await self?.act($0, $1, $2) }
+        warnings.begin()
+        Casa.act = { [weak self] in await self?.act($0, $1, $2) }
+        Casa.choose = { [weak self] id in _ = await self?.choose(id, onIsland: true) }
+        Casa.listen = { [weak self] in self?.listen() }
+        Task { await brain.act("nada", [:]) } // traz o que já está guardado
+    }
+
+    // ---------- conversa ----------
+    func listen() {
+        if mood == .hearing { return ear.finish() }
+        stop()
+        (mood, heard, reply) = (.hearing, "", nil)
+        working = Task {
+            do {
+                let said = try await ear.listen()
+                if Task.isCancelled { return }
+                (mood, level) = (.rest, 0)
+                if !said.isEmpty { await answer(said, spoken: true) }
+            } catch {
+                (mood, level) = (.rest, 0)
+                reply = Reply(ok: false, say: (error as? Escuta.Trouble) == .denied ? "Para eu ouvir, ligue o Microfone e o Reconhecimento de Fala nos Ajustes do iPhone, em Otto. Escrevendo eu também entendo." : "O microfone não abriu. Tente de novo, ou escreva.")
+            }
+        }
+    }
+
+    func ask(_ text: String) {
+        stop()
+        working = Task { await answer(text, spoken: false) }
+    }
+
+    /// Larga tudo: a fala, a escuta e a resposta que vinha.
+    func stop() {
+        working?.cancel()
+        mouth.stop()
+        if mood == .thinking { brain.stop() }
+        mood = .rest
+    }
+
+    private func answer(_ text: String, spoken: Bool) async {
+        (heard, reply, mood) = (text, nil, .thinking)
+        let got = await brain.ask(text, spoken: spoken)
+        if Task.isCancelled { return }
+        finish(got, spoken: spoken)
+    }
+
+    @discardableResult func choose(_ id: String, onIsland: Bool = false) async -> Reply {
+        let got = await brain.choose(id)
+        finish(got, spoken: false)
+        if onIsland { await warnings.show(got, things) { [weak self] in await self?.settle() } }
+        return got
+    }
+
+    private func finish(_ got: Reply, spoken: Bool) {
+        (reply, mood) = (got, .rest)
+        pet(got.ok ? "feliz" : "triste")
+        if spoken, aloud { mouth.say(got.say) }
+        if !things.timers.isEmpty { Task { _ = await warnings.mayWarn(); refresh() } }
+    }
+
+    /// Pela Siri, sem abrir o app. A resposta fica na ilha.
+    func quietly(_ text: String) async -> Reply {
+        let got = await brain.ask(text, spoken: true)
+        reply = got
+        await settle()
+        if things.timers.isEmpty { await warnings.show(got, things) { [weak self] in await self?.settle() } }
+        return got
+    }
+
+    // ---------- toques ----------
+    func act(_ name: String, _ id: String, _ label: String = "") async {
+        if name == "again" || name == "done" { if name == "done" { await warnings.close(id) } }
+        await brain.act(name == "done" ? "cancel" : name, ["id": id, "label": label, "kind": id, "color": id])
+        await settle()
+    }
+
+    func save(_ key: String, for company: String) -> Bool {
+        let ok = Chaves.save(company, key)
+        brain.keys(Chaves.all())
+        return ok
+    }
+
+    // ---------- por dentro ----------
+    private func changed(_ data: Data) {
+        do { things = try JSONDecoder().decode(Things.self, from: data) } catch { return print("estado:", error) }
+        refresh()
+    }
+
+    private func rang(_ data: Data) {
+        guard let timer = try? JSONDecoder().decode(Things.Clock.self, from: data), let end = timer.end, end.timeIntervalSinceNow > -60 else { return }
+        let name = Avisos.name(timer.label)
+        reply = Reply(ok: true, say: name.isEmpty ? "Acabou o tempo." : "Deu a hora: \(name).")
+        heard = ""
+        pet("surpreso")
+    }
+
+    func refresh() {
+        guard syncing == nil else { return }
+        syncing = Task {
+            try? await Task.sleep(for: .milliseconds(60)) // várias mudanças juntas viram uma só
+            syncing = nil
+            await settle()
+        }
+    }
+
+    private func settle() async { await warnings.sync(things, stay: stay) }
+}
+
+@main struct OttoApp: App {
+    @State private var otto = Otto.shared
+    @Environment(\.scenePhase) private var phase
+
+    var body: some Scene {
+        WindowGroup {
+            Tela(otto: otto)
+                .preferredColorScheme(.dark)
+                .onOpenURL { if $0.host() == "falar" { otto.listen() } }
+                .onChange(of: phase) { if phase == .active { otto.refresh() } }
+                .task {
+                    #if targetEnvironment(simulator)
+                    // Para fotografar no simulador: -pede "timer de 10 minutos"
+                    if let text = UserDefaults.standard.string(forKey: "pede") { for one in text.split(separator: "|") { otto.ask(String(one)); try? await Task.sleep(for: .seconds(1.5)) } }
+                    #endif
+                }
+        }
+    }
+}
+
+// ---------- Siri e Atalhos ----------
+struct PedirIntent: LiveActivityIntent {
+    static let title: LocalizedStringResource = "Pedir ao Otto"
+    static let description = IntentDescription("Timer, lembrete, gasto, nota, tempo ou uma pergunta, sem abrir o app.")
+    @Parameter(title: "Pedido", requestValueDialog: "O que você quer?") var text: String
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let got = await Otto.shared.quietly(text)
+        return .result(dialog: "\(got.say)")
+    }
+}
+
+struct Atalhos: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: FalarIntent(), phrases: ["Falar com o \(.applicationName)", "Abrir o \(.applicationName) ouvindo"], shortTitle: "Falar com o Otto", systemImageName: "waveform")
+        AppShortcut(intent: PedirIntent(), phrases: ["Pedir ao \(.applicationName)", "Pergunta pro \(.applicationName)"], shortTitle: "Pedir ao Otto", systemImageName: "text.bubble")
+    }
+}

@@ -1,0 +1,33 @@
+# Monta o Otto do iPhone num Mac do GitHub. Sai o Otto.ipa, sem assinatura: quem assina é o instalador, no PC do dono.
+name: iPhone
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: iphone
+  cancel-in-progress: true
+jobs:
+  app:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - run: which xcodegen || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+      - run: xcodegen generate
+      - name: Aplicativo
+        run: |
+          set -o pipefail
+          xcodebuild -project Otto.xcodeproj -scheme Otto -configuration Release -sdk iphoneos -derivedDataPath "$RUNNER_TEMP/a" CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$RUNNER_TEMP/app.txt" | grep -E "error:|warning: .*(Intent|deprecated)|BUILD" 
+          mkdir -p sai/Payload && cp -R "$RUNNER_TEMP/a/Build/Products/Release-iphoneos/Otto.app" sai/Payload/
+          (cd sai && zip -qry Otto.ipa Payload && rm -r Payload)
+      - name: Fotos no simulador
+        if: ${{ !cancelled() && hashFiles('sai/Otto.ipa') != '' }}
+        continue-on-error: true
+        timeout-minutes: 12
+        run: bash teste/fotos.sh
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: Otto-iPhone, path: sai, retention-days: 30 }
