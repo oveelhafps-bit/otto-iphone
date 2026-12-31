@@ -177,10 +177,19 @@ struct Ajustes: View {
                 Text("Siri: diga “Pedir ao Otto”.")
                 Text("Mensagem estranha: em qualquer app, toque em Compartilhar e no Otto.")
             }
+            Section {} footer: { Text(Self.version) }
         }
         .fontDesign(.rounded)
         .contentMargins(.top, 34, for: .scrollContent)
     }
+
+    /// O número da montagem é a data dela: 202612310045.
+    private static let version: String = {
+        let made = Array(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")
+        guard made.count == 12 else { return "Versão de teste" }
+        let part = { (from: Int) in String(made[from ..< from + 2]) }
+        return "Versão de \(part(6))/\(part(4)), às \(part(8)):\(part(10))"
+    }()
 
     private var morningAt: Binding<Date> {
         Binding {

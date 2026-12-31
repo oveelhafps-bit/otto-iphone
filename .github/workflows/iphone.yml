@@ -20,7 +20,7 @@ jobs:
       - name: Aplicativo
         run: |
           set -o pipefail
-          xcodebuild -project Otto.xcodeproj -scheme Otto -configuration Release -sdk iphoneos -derivedDataPath "$RUNNER_TEMP/a" CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$RUNNER_TEMP/app.txt" | grep -E "error:|warning: .*(Intent|deprecated)|BUILD" 
+          xcodebuild CURRENT_PROJECT_VERSION="$(TZ=America/Sao_Paulo date +%Y%m%d%H%M)" -project Otto.xcodeproj -scheme Otto -configuration Release -sdk iphoneos -derivedDataPath "$RUNNER_TEMP/a" CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$RUNNER_TEMP/app.txt" | grep -E "error:|warning: .*(Intent|deprecated)|BUILD" 
           mkdir -p sai/Payload && cp -R "$RUNNER_TEMP/a/Build/Products/Release-iphoneos/Otto.app" sai/Payload/
           (cd sai && zip -qry Otto.ipa Payload && rm -r Payload)
       - name: Fotos no simulador
