@@ -358,19 +358,20 @@ if (typeof module !== 'undefined') module.exports = { COLORS, Coat };
 //   walks      por onde anda: chão, laterais, topo
 //   speed, run pontos por segundo passeando e correndo
 //   reach      para quem sobe: até onde o corpo vai, à frente e atrás do meio dele, em pontos
+//   voice      quanto mais fina é a voz dele, e quanto mais rápido fala (1 é a do Otto)
 //   burst      anda em corridinhas: quantos segundos vai e quantos fica parado, do menor ao maior
 const CREATURES = {
-  snake: { name: 'Cobra', a: 'uma cobra', walks: ['floor', 'left', 'right', 'top'], reach: [110, 200], speed: 60, run: 230 },
-  lizard: { name: 'Lagarto', a: 'um lagarto', walks: ['floor', 'left', 'right', 'top'], reach: [50, 110], speed: 130, run: 330, burst: { go: [0.35, 1.1], stop: [0.5, 1.8] } },
-  sheep: { name: 'Ovelha', a: 'uma ovelha', walks: ['floor'], speed: 55, run: 210 },
-  cat: { name: 'Gato', a: 'um gato', walks: ['floor'], speed: 62, run: 300 },
-  dog: { name: 'Cachorro', a: 'um cachorro', walks: ['floor'], speed: 95, run: 320 },
-  capybara: { name: 'Capivara', a: 'uma capivara', walks: ['floor'], speed: 38, run: 190 },
-  frog: { name: 'Sapo', a: 'um sapo', walks: ['floor'], speed: 100, run: 420, burst: { go: [0.55, 0.7], stop: [0.5, 2.6] } },
-  penguin: { name: 'Pinguim', a: 'um pinguim', walks: ['floor'], speed: 42, run: 300, burst: { go: [3, 6], stop: [1, 2.6] } },
-  turtle: { name: 'Tartaruga', a: 'uma tartaruga', walks: ['floor'], speed: 18, run: 160, burst: { go: [4, 9], stop: [1.4, 4] } },
-  octopus: { name: 'Polvo', a: 'um polvo', walks: ['floor', 'left', 'right', 'top'], reach: [76, 76], speed: 42, run: 300 },
-  crab: { name: 'Caranguejo', a: 'um caranguejo', walks: ['floor'], speed: 150, run: 420, burst: { go: [0.25, 1], stop: [0.6, 2.4] } },
+  snake: { name: 'Cobra', a: 'uma cobra', walks: ['floor', 'left', 'right', 'top'], reach: [110, 200], speed: 60, run: 230, voice: [0.92, 0.9] },
+  lizard: { name: 'Lagarto', a: 'um lagarto', walks: ['floor', 'left', 'right', 'top'], reach: [50, 110], speed: 130, run: 330, burst: { go: [0.35, 1.1], stop: [0.5, 1.8] }, voice: [1.12, 1.12] },
+  sheep: { name: 'Ovelha', a: 'uma ovelha', walks: ['floor'], speed: 55, run: 210, voice: [1.18, 0.95] },
+  cat: { name: 'Gato', a: 'um gato', walks: ['floor'], speed: 62, run: 300, voice: [1.22, 1.02] },
+  dog: { name: 'Cachorro', a: 'um cachorro', walks: ['floor'], speed: 95, run: 320, voice: [1.07, 1.12] },
+  capybara: { name: 'Capivara', a: 'uma capivara', walks: ['floor'], speed: 38, run: 190, voice: [0.85, 0.86] },
+  frog: { name: 'Sapo', a: 'um sapo', walks: ['floor'], speed: 100, run: 420, burst: { go: [0.55, 0.7], stop: [0.5, 2.6] }, voice: [0.79, 0.95] },
+  penguin: { name: 'Pinguim', a: 'um pinguim', walks: ['floor'], speed: 42, run: 300, burst: { go: [3, 6], stop: [1, 2.6] }, voice: [1.27, 1.08] },
+  turtle: { name: 'Tartaruga', a: 'uma tartaruga', walks: ['floor'], speed: 18, run: 160, burst: { go: [4, 9], stop: [1.4, 4] }, voice: [0.82, 0.78] },
+  octopus: { name: 'Polvo', a: 'um polvo', walks: ['floor', 'left', 'right', 'top'], reach: [76, 76], speed: 42, run: 300, voice: [0.95, 1.08] },
+  crab: { name: 'Caranguejo', a: 'um caranguejo', walks: ['floor'], speed: 150, run: 420, burst: { go: [0.25, 1], stop: [0.6, 2.4] }, voice: [1.33, 1.2] },
 };
 
 if (typeof module !== 'undefined') module.exports = CREATURES;
@@ -1051,7 +1052,7 @@ const Creature = (() => {
     // Retratos para os ajustes: do meio para baixo, todos pisam na beirada de baixo da tela de pintura, no mesmo tamanho
     // uns dos outros; só encolhe quem não cabe em `room` pontos. `portrait` é um desenho só e devolve o encaixe;
     // com ele, `model` põe um vivo no lugar, até alguém pôr `kind = null` nele.
-    static portrait(canvas, kind, room) {
+    static portrait(canvas, kind, room, most = 0.56, tall = Infinity) {
       const c = new Creature(canvas, 'still');
       c.shown = false; // um desenho só, sem laço
       c.kind = kind;
@@ -1059,7 +1060,7 @@ const Creature = (() => {
       c.draw();
       const edge = Object.values(c.boxes);
       const [left, right] = [Math.min(...edge.map((b) => b.left)), Math.max(...edge.map((b) => b.right))];
-      c.fit = { x: (left + right) / 2, zoom: Math.min(room / (right - left), 0.56) };
+      c.fit = { x: (left + right) / 2, zoom: Math.min(room / (right - left), tall / (FOOT - Math.min(...edge.map((b) => b.top))), most) };
       c.draw();
       return c.fit;
     }
@@ -1452,7 +1453,7 @@ const Creature = (() => {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       if (!this.body) return;
       ctx.save();
-      ctx.setTransform(zoom, 0, 0, zoom, canvas.width / 2 - (fit ? fit.x * zoom : 0), fit ? canvas.height - FOOT * zoom : canvas.height / 2);
+      ctx.setTransform(zoom, 0, 0, zoom, canvas.width / 2 - (fit ? fit.x * zoom : 0), fit ? canvas.height - (FOOT + (fit.sink ?? 0)) * zoom : canvas.height / 2);
       if (!fit) {
         // A tela de pintura anda de pixel em pixel e a sobra vai no desenho: devagar, ele escorrega em vez de pular.
         const { x, y } = this.aside;

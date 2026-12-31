@@ -632,7 +632,7 @@
         return d.getTime();
       }
       function parseTimer(input, now = Date.now()) {
-        const text = input.normalize("NFC").trim().replace(/[.!?]+$/, "").replace(/\bn(?=amanh[ãa](?![\wà-ü]))/gi, "").replace(/\b(?:uns|umas) (?=\S+(?: e \S+)? (?:minuto|hora|segundo)s\b)/i, "").replace(/daqui (?:h[áa]|à) /i, "daqui a ").replace(/ quando (?:der(?:em)?|for(?:em)?|bater(?:em)?) (?=\S+(?: e \S+)? (?:minutos?|segundos?)\b)/i, " em ").replace(/ quando (?:der(?:em)?|for(?:em)?|bater(?:em)?) (?:[àa]s? )?(?=\S)/i, " às ");
+        const text = input.normalize("NFC").trim().replace(/[.!?]+$/, "").replace(/^((?:coloca|bota|p[oõ]e|marca|quero) )?(\S+ (?:segundos?|min(?:utos?)?|horas?|h)) no (?:timer|cron[oô]metro|alarme)$/i, "timer de $2").replace(/\bn(?=amanh[ãa](?![\wà-ü]))/gi, "").replace(/\b(?:uns|umas) (?=\S+(?: e \S+)? (?:minuto|hora|segundo)s\b)/i, "").replace(/daqui (?:h[áa]|à) /i, "daqui a ").replace(/ quando (?:der(?:em)?|for(?:em)?|bater(?:em)?) (?=\S+(?: e \S+)? (?:minutos?|segundos?)\b)/i, " em ").replace(/ quando (?:der(?:em)?|for(?:em)?|bater(?:em)?) (?:[àa]s? )?(?=\S)/i, " às ");
         const p = plain(text);
         if (FOR_OTHERS.test(p)) return null;
         let intent = p.match(INTENT) || p.match(COUNT);
@@ -2456,6 +2456,11 @@
           const { now } = await this.forecast(home, AbortSignal.timeout(WAIT_MS));
           return now && !now.night ? now.temp : null;
         }
+        /** Como está lá fora agora, para a tela inicial: { temp, code, night }; null sem cidade ou sem resposta. */
+        async outside() {
+          const { home } = this;
+          return home ? (await this.forecast(home, AbortSignal.timeout(WAIT_MS))).now : null;
+        }
         /** O pedido de agora há pouco, para wantsWeather entender "e amanhã?". */
         get recent() {
           return this.last && this.now() - this.last.at < FOLLOW_MS ? this.last.wish : null;
@@ -2786,6 +2791,16 @@
       var ASK = "(?<ask>(?:quanto|qual)(?: (?:que|e|sao|da|dao|vale|valem|custa|custam|fica|ficam|seria|seriam))*(?: em reais)?|convert(?:e|a|er)|calcul(?:a|e|ar)|troc(?:a|ar))";
       var INTO = new RegExp(`^(?:${ASK} )?${AMOUNT} ${COIN}(?<real> (?:em|para|pra) (?:reais|real)| (?:da|dao|sao|vale|valem) quantos? (?:reais|em reais))?${NOW}$`);
       var BACK = new RegExp(`^(?:${ASK} )?${AMOUNT} (?:reais|real|conto|pila) (?:em|para|pra|da quantos?|dao quantos?|sao quantos?) ${COIN}${NOW}$`);
+      var ASKING = /^(?:quantos?|quando|enquanto|qual|como|ver|cade|preco|valor|cotacao)$/;
+      var FILLER = /^(?:o|a|os|as|um|uma|d[eoa]s?|e|que|ta|tao|esta|estao|custa|custando|vale|valendo|fechou|anda|fica|foi|hoje|agora|em|reais|real|dia|neste|nesse|momento|atual|otto|oto|ai|por|favor|pra|para|mim|mano|cara|ne|me|diz|fala|sabe|saber|quero)$/;
+      var HALF_DOLLAR = new RegExp("^((?:\\p{L}{1,6}[,.]? )?(?:quanto|quando|qual (?:é )?o (?:valor|preço)|(?:o )?(?:valor|preço|cotação)) .*?)(?<!\\ba )d(?:ó|oá|óar?|oar?|[oó]r|l[ao]r|ól|ol[aá])(?=(?: hoje| agora)?[?.! ]*$)", "iu");
+      var HALF_EURO = new RegExp("^((?:\\p{L}{1,6}[,.]? )?quanto (?:est[aá]|t[aá]) (?:o )?)eu(?=(?: hoje| agora)?[?.! ]*$)", "iu");
+      function pricedName(flat) {
+        const words = flat.split(" ");
+        if (words.length > 2 && !ASKING.test(words[0]) && /^quantos?$/.test(words[1])) words.shift();
+        if (words.length > 12 || !words.some((word) => ASKING.test(word))) return null;
+        return words.filter((word) => !ASKING.test(word) && !FILLER.test(word)).join(" ") || null;
+      }
       function amountOf(text) {
         const digits = text.match(/^(\d[\d.,]*)( mil)?$/);
         if (digits) {
@@ -2799,7 +2814,8 @@
         return read && read.end === words.length && read.value > 0 ? read.value : null;
       }
       function wantsRate(text) {
-        const flat = plain(String(text).normalize("NFC")).replace(/[^a-z0-9., ]+/g, " ").replace(/[.,]+(?= |$)/g, "").replace(/\s+/g, " ").trim();
+        const whole = String(text).normalize("NFC").replace(HALF_DOLLAR, "$1dólar").replace(HALF_EURO, "$1euro");
+        const flat = plain(whole).replace(/[^a-z0-9., ]+/g, " ").replace(/[.,]+(?= |$)/g, "").replace(/\s+/g, " ").trim();
         if (!flat || flat.length > 100) return null;
         const codeOf = (said) => COINS.find(({ say }) => new RegExp(`^(?:${say})$`).test(said)).code;
         for (const said of /* @__PURE__ */ new Set([flat, flat.replace(HEAD, "")])) {
@@ -2812,7 +2828,9 @@
           const m = PRICE.map((pattern) => said.match(pattern)).find(Boolean);
           if (m) return { type: "rate", coin: codeOf(m.groups.coin) };
         }
-        return null;
+        const name = pricedName(flat)?.replace(/^dollars?$/, "dolar");
+        const coin = name && COINS.find(({ say }) => new RegExp(`^(?:${say})$`).test(name));
+        return coin ? { type: "rate", coin: coin.code } : null;
       }
       var TOPICS = [
         ["economia", "economia|mercado financeiro", "de economia"],
@@ -2856,7 +2874,7 @@
         if (!all.length) throw new Error("sem cotação");
         const [{ value, stamp }] = all;
         const day = stamp.slice(0, 10);
-        return { value, day, time: `${Number(stamp.slice(11, 13))}h${stamp.slice(14, 16)}`, before: all.find((other) => other.stamp.slice(0, 10) < day)?.value ?? null };
+        return { value, day, time: stamp.slice(11, 16), before: all.find((other) => other.stamp.slice(0, 10) < day)?.value ?? null };
       }
       var World = class {
         /**
@@ -2866,12 +2884,27 @@
           Object.assign(this, { fetch, now });
           this.kept = /* @__PURE__ */ new Map();
         }
+        /** Os boletins dos últimos dias: [{ value, stamp }]. Lança se o Banco Central não respondeu. */
+        async bulletins(code) {
+          const data = await this.readTwice(this.address(code), JSON.parse);
+          return (Array.isArray(data?.value) ? data.value : []).map((row) => ({ value: row?.cotacaoVenda, stamp: String(row?.dataHoraCotacao) })).filter(({ stamp }) => /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(stamp));
+        }
+        /** Uma falha rápida, de conexão ou do servidor deles, ganha mais uma tentativa. */
+        async readTwice(url, parse) {
+          const began = this.now();
+          return this.read(url, parse).catch((err) => {
+            if (this.now() - began > WAIT_MS / 2) throw err;
+            return this.read(url, parse);
+          });
+        }
+        address(code) {
+          const day = (at) => brasilia(at).slice(0, 10).replace(/^(\d+)-(\d+)-(\d+)$/, "$2-$3-$1");
+          return `${RATES}/CotacaoMoedaPeriodo(moeda=@m,dataInicial=@a,dataFinalCotacao=@b)?@m='${code}'&@a='${day(this.now() - 12 * DAY)}'&@b='${day(this.now())}'&$format=json&$select=cotacaoVenda,dataHoraCotacao`;
+        }
         /** @returns {{ say, title, text }}  lança se o Banco Central não respondeu */
         async rate({ coin: code, amount, back }) {
           const coin = COINS.find((each) => each.code === code);
-          const day = (at) => brasilia(at).slice(0, 10).replace(/^(\d+)-(\d+)-(\d+)$/, "$2-$3-$1");
-          const url = `${RATES}/CotacaoMoedaPeriodo(moeda=@m,dataInicial=@a,dataFinalCotacao=@b)?@m='${coin.code}'&@a='${day(this.now() - 12 * DAY)}'&@b='${day(this.now())}'&$format=json&$select=cotacaoVenda,dataHoraCotacao`;
-          const told = latest(await this.read(url, JSON.parse));
+          const told = latest(await this.readTwice(this.address(code), JSON.parse));
           const age = Math.round((Date.parse(brasilia(this.now()).slice(0, 10)) - Date.parse(told.day)) / DAY);
           const when = age <= 0 ? `das ${told.time} de hoje` : age === 1 ? "de ontem" : `de ${WEEK[new Date(told.day).getUTCDay()]}, dia ${Number(told.day.slice(8))}`;
           const source = `cotação do Banco Central ${when}`;
@@ -2940,7 +2973,7 @@
           }
         }
       };
-      module.exports = { World, wantsRate, topicOf, headlines };
+      module.exports = { World, wantsRate, pricedName, topicOf, headlines };
     }
   });
 
@@ -9157,7 +9190,7 @@ $p = Get-Process -Name 'Abre ai' -ErrorAction SilentlyContinue | Where-Object { 
       var REMIND = /^(?:me )?(?:lembr(?:a|e|ar)|avis(?:a|e|ar))(?:[- ]me)?(?: me)?(?: de| que| para| pra)? (.+)$/i;
       var LIST = /^(?:(?:quais|que|mostra|lista|me mostra|ve|ver)(?: sao)? )?(?:as |todas as )?(?:minhas )?rotinas(?: (?:que )?(?:eu )?(?:tenho|criei|estao ligadas))?$/;
       var CHANGE = /^(?:(paus(?:a|e|ar)|par(?:a|e|ar)|deslig(?:a|ue|ar)|desativ(?:a|e|ar))|(lig(?:a|ue|ar)|volt(?:a|e|ar)|ativ(?:a|e|ar)|retom(?:a|e|ar)|religa)|(apag(?:a|ue|ar)|exclu(?:i|a|ir)|delet(?:a|e|ar)|remov(?:e|a|er)|tir(?:a|e|ar)|cancel(?:a|e|ar)|esquec(?:e|a|er)))(?: com)? (?:(?:a |as |todas as |minhas? )*rotinas?(?: (?:d[aeo]s? )?(.+))?|o (modo .+))$/;
-      var START = /^(?:(?:lig(?:a|ar|ue)|ativ(?:a|ar|e)|entr(?:a|ar|e) (?:no|em)|coloc(?:a|ar|que) (?:no|em)|bot(?:a|ar) (?:no|em)|po(?:e|r) (?:no|em)|inici(?:a|ar|e)|come[cç](?:a|ar)|rod(?:a|ar|e)|faz|fazer|quero)(?: o| a)? )?(?:rotina )?/;
+      var START = /^(?:(?:lig(?:a|ar|ue)|ativ(?:a|ar|e)|entr(?:a|ar|e) (?:no|em)|colo(?:ca|car|que) (?:no|em)|bot(?:a|ar) (?:no|em)|po(?:e|r) (?:no|em)|inici(?:a|ar|e)|come[cç](?:a|ar)|rod(?:a|ar|e)|faz|fazer|quero)(?: o| a)? )?(?:rotina )?/;
       var MODE = /^modo (jogo|jogar|gamer|trabalho|trabalhar|estudo|estudar|cinema|filme|dormir|noturno|reuniao|leitura|soneca)$/;
       function understandRoutine(text, { routines, known }) {
         if (!routines) return null;
@@ -9363,7 +9396,7 @@ $p = Get-Process -Name 'Abre ai' -ErrorAction SilentlyContinue | Where-Object { 
       var DROP = new RegExp(`^${CALL} (?:quando|se|assim que) ${WHAT}(?:(?:baixar|cair|abaixar|diminuir|descer)(?: (?:de|o) (?:preco|valor))?|(?:entrar|estiver|ficar) em promocao|ficar mais barat[oa])$`);
       var LOOK = /^(?:fica|fique|ficar) de olho (?:(?:no|nesse|neste) (?:preco (?:disso|desse|dessa|daqui|do|da)|produto|tenis|link|anuncio)|n?essa? pagina|nessa pagina|nisso)(?: .{0,40})?$|^vigi(?:a|e|ar) (?:ess[ea]|est[ea]|o|a) (?:pagina|preco|produto|link|anuncio)(?: aqui)?$/;
       var LIST = /^(?:o que|quais? (?:paginas?|precos?|produtos?)) (?:e que )?(?:voce|vc) (?:esta|ta) (?:vigiando|de olho|olhando|acompanhando)$|^(?:mostra|lista|ve|quais sao) (?:as |os |meus |minhas )*(?:paginas vigiadas|precos vigiados|produtos vigiados|precos que voce (?:esta|ta) (?:vigiando|olhando))$/;
-      var STOP = /^(?:para|pare|parar|deixa|nao precisa(?: mais)?) (?:de )?(?:vigiar|ficar de olho|acompanhar|olhar)(?: (?:n?o preco d[eoa]|n?[oa]s?|ess[ea]|n?ess[ea]))?(?: (?<name>.{2,60}))?$/;
+      var STOP = /^(?:para|pare|parar|deixa|nao precisa(?: mais)?) (?:de )?(?:vigiar|ficar de olho|acompanhar|olhar)(?: (?:n?o preco d[eoa]|n?[oa]s?|ess[ea]|n?ess[ea])(?= |$))?(?: (?<name>.{2,60}))?$/;
       var NOT = /\b(?:dolar(?:es)?|euros?|bitcoins?|iene|bateria|temperatura|chuva|jogo|partida|download|memoria|volume|timer|hora|horas|minutos?|segundos?|graus?|por cento|celular|telefone|mensagem|email|alguem|ele|ela)\b/;
       var DULL = /^(?:(?:isso|isto|ess[ea]|est[ea]|aquel[ea]|[oa]s?|aqui) ?|(?:produto|pagina|item|coisa|negocio|link|anuncio|preco|valor)(?: (?:d(?:isso|ess[ea]|est[ea]|[oa])))? ?)+/;
       function amount(text) {
@@ -9852,6 +9885,28 @@ $p = Get-Process -Name 'Abre ai' -ErrorAction SilentlyContinue | Where-Object { 
     }
   });
 
+  // ../src/main/codewords.js
+  var require_codewords = __commonJS({
+    "../src/main/codewords.js"(exports, module) {
+      "use strict";
+      var CC = "(?:o |ao |a )?(?:c|k)l(?:aud[ei]?|ou?d[ei]?) ?(?:code|cod[ei]?|coude?|coldi?|codigo)";
+      var NICE = "(?:(?:por favor|entao|ai|agora) )*";
+      var OPEN = new RegExp(`^${NICE}(?:quero |queria )?${CC}(?: (?:aqui|agora))*$|^${NICE}(?:(?:quero|queria|vou|deixa eu|bora|me) )?(?:abr(?:e|a|ir)|mostr(?:a|e|ar)|us(?:a|e|ar)|cham(?:a|e|ar)|inici(?:a|e|ar)|lig(?:a|ue|ar)|entr(?:a|e|ar)(?: no)?|vai (?:pro|para o)) ${CC}(?: (?:ai|aqui|agora|por favor|dentro de voce|na ilha))*$|^${NICE}(?:nova sessao|sessao nova|sessoes?) (?:do|no|com o) ${CC}$|^(?:abr(?:e|a|ir)|mostr(?:a|ar)) (?:o )?(?:seu terminal|terminal (?:aqui(?: dentro)?|do otto|na ilha|dentro de voce))$`);
+      var ASK = new RegExp(`^${NICE}(?:(?:ped(?:e|ir)|pec[ao]|fal(?:a|e|ar)|diz(?:er)?|dig(?:a|o)|mand(?:a|e|ar)|escrev(?:e|a|er)) (?:para|pra|pro|ao|no|a)|(?:us(?:a|e|ar)|cham(?:a|e|ar)|abr(?:e|a|ir)|com)) ${CC}(?: (?:para|pra|e (?:ped(?:e|ir)|mand(?:a|e|ar)|fal(?:a|ar))(?: (?:para|pra|que))?|e|que|o seguinte|isso|assim))*[ :,]+(?<text>\\S.{2,})$`);
+      function understandCode(text) {
+        const whole = String(text).normalize("NFC").replace(/\s+/g, " ").trim().replace(/^(?:(?:ei|oi|o) )?otto[ ,!]+/i, "");
+        const flat = [...whole].map((letter) => letter.length === 1 ? letter.normalize("NFD")[0].toLowerCase() : "__").join("");
+        const bare = flat.replace(/[.,!?;:]+/g, " ").replace(/\s+/g, " ").trim();
+        if (OPEN.test(bare)) return { type: "code", do: "open" };
+        const found = flat.match(ASK)?.groups.text;
+        if (!found) return null;
+        const said = whole.slice(whole.length - found.length).trim();
+        return { type: "code", do: "ask", text: said[0].toUpperCase() + said.slice(1) };
+      }
+      module.exports = { understandCode };
+    }
+  });
+
   // ../src/main/gamewords.js
   var require_gamewords = __commonJS({
     "../src/main/gamewords.js"(exports, module) {
@@ -10054,7 +10109,7 @@ $p = Get-Process -Name 'Abre ai' -ErrorAction SilentlyContinue | Where-Object { 
         ...rule(
           "list",
           `(?:quais (?:sao |foram |os )*|que |tem )?(?:os |algum )?jogos(?: de futebol)?(?: que)?(?: tem| (?:estao |esta )?(?<live>ao vivo|rolando|passando))?(?: d[oea]s? (?<who>[a-z0-9 ]{3,30}))?`,
-          `tem (?:algum )?jogo(?: de futebol)?`,
+          `(?:(?:tem|vai ter) (?:algum )?|(?:que|qual)(?: e o)? )jogo(?: de futebol)?(?: (?:tem|vai ter|passa))?`,
           `(?:quais (?:sao |foram |os )*)?(?:os )?(?:placares|resultados)(?: (?:dos jogos|de futebol|da rodada))?${OF}`
         )
       ];
@@ -10084,6 +10139,663 @@ $p = Get-Process -Name 'Abre ai' -ErrorAction SilentlyContinue | Where-Object { 
         return null;
       }
       module.exports = { understandFootball, leagueOf, leagueSaid, LEAGUES, TEAMS, teamKey, nice, flat };
+    }
+  });
+
+  // ../src/main/ufcwords.js
+  var require_ufcwords = __commonJS({
+    "../src/main/ufcwords.js"(exports, module) {
+      "use strict";
+      var UFC = "(?:u ?f ?c|ultimate fighting(?: championship)?|mma)";
+      var TAIL = "(?: (?:por favor|otto|pra mim|para mim|ai|agora))*";
+      var ASK = "(?:(?:me |voce |pode |otto )*(?:mostr(?:a|e|ar)|fal(?:a|e|ar)|diz|conta|v(?:e|er)|quero ver|quero saber) )?";
+      var whole = (shape) => {
+        let n = 0;
+        return new RegExp(`^(?:otto )?(?:e )?${shape}${TAIL}$`.replace(/\(\?<(who|day)>/g, (_, name) => `(?<${name}${++n}>`));
+      };
+      var DAYS = { hoje: 0, "hoje a noite": 0, "essa noite": 0, amanha: 1, "essa semana": "week", "nessa semana": "week", "esta semana": "week", "nesse fim de semana": "week", "esse fim de semana": "week", "no fim de semana": "week", "nesse sabado": "week", "no sabado": "week", sabado: "week", "esse sabado": "week" };
+      var DAY = `(?<day>${Object.keys(DAYS).sort((a, b) => b.length - a.length).join("|")})`;
+      var WHO = "(?<who>[a-z][a-z .'-]{2,40}?)";
+      var RULES = [
+        [`(?:para|pare|deixa|nao precisa)(?: mais)?(?: de)? (?:me )?avis(?:ar|a|e) (?:mais )?(?:d[oe]|sobre o|quando tiver) ${UFC}|nao (?:me )?avis(?:a|e) mais (?:d[oe]|sobre o) ${UFC}|desliga (?:o aviso|os avisos) do ${UFC}`, { do: "alerts", on: false }],
+        [`(?:me )?(?:avis(?:a|e|ar)|lembr(?:a|e|ar)) (?:antes )?(?:d[oe]|sobre o|quando (?:tiver|for ter|comecar|for comecar)(?: o)?|do proximo|dos eventos do)(?: proximo)? ${UFC}|(?:quero |bora )?acompanha(?:r)? o ${UFC}|liga (?:o aviso|os avisos) do ${UFC}`, { do: "alerts", on: true }],
+        [`(?:para|pare|nao precisa)(?: mais)?(?: de)? (?:me )?avisar? (?:quando |das? lutas? )(?:o |a |d[oa]s? |de )?${WHO}(?: lutar| for lutar)`, { do: "fan", on: false }],
+        [`(?:para|pare) de (?:seguir|acompanhar) (?:o |a )?lutador(?:a)? ${WHO}`, { do: "fan", on: false }],
+        [`(?:me )?avis(?:a|e|ar) quando (?:o |a )?${WHO} (?:lutar|for lutar|tiver luta|entrar no octogono)`, { do: "fan", on: true }],
+        [`(?:segue|acompanha|meu lutador(?: favorito)? e) (?:o |a )?(?:lutador(?:a)? )?${WHO} no ${UFC}|meu lutador(?: favorito)? e (?:o |a )?(?<who>[a-z][a-z .'-]{2,40}?)`, { do: "fan", on: true }],
+        [`(?:quais|que) lutadores (?:voce |eu )?(?:segue|sigo|acompanha|acompanho)|quem (?:eu|voce) (?:sigo|segue|acompanha) no ${UFC}`, { do: "fans" }],
+        [`${ASK}(?:quem )?(?:ganhou|venceu|levou) (?:(?:a )?luta principal|a principal|o cinturao)(?: d[oe] (?:ultimo )?${UFC})?|${ASK}quem (?:ganhou|venceu) (?:n?o )?(?:ultimo )?${UFC}`, { do: "winner" }],
+        [`${ASK}(?:quais (?:foram )?)?(?:os? )?(?:resultados?|placar)(?: das lutas)? (?:d[oe]|no) (?:ultimo )?${UFC}(?: (?:de )?(?:ontem|sabado|no sabado))?|${ASK}como (?:foi|terminou|acabou|ficou) o (?:ultimo )?${UFC}(?: (?:de )?(?:ontem|sabado))?|${ASK}quem ganhou (?:as lutas |ontem )?(?:d[oe]|no) ${UFC}(?: ontem| de ontem)?`, { do: "results" }],
+        [`${ASK}(?:quais (?:sao )?)?(?:os )?proximos (?:eventos (?:d[oe] )?)?${UFC}s?|${ASK}(?:a )?(?:agenda|calendario) d[oe] ${UFC}|${ASK}(?:os )?(?:proximos )?eventos d[oe] ${UFC}`, { do: "list" }],
+        [`${ASK}(?:tem|quais|que|quantos)? ?(?:luta |lutas? d[oe]s? )?(?:os )?brasileir[oa]s?(?: que)?(?: vao| vai)?(?: lutar| lutam?| luta)? ?(?:n[oe]|d[oe]) (?:proximo )?${UFC}(?: ${DAY})?|${ASK}(?:que |quais |tem )brasileir[oa]s? (?:n[oe]|d[oe]) (?:proximo )?${UFC}`, { do: "brazil" }],
+        [`${ASK}(?:tem|vai ter|qual(?: e)?|que horas (?:e|comeca)|quando (?:e|comeca))(?: o| algum)? ${UFC}(?: de| d)? ?${DAY}|${UFC} (?:de )?(?<day>hoje|amanha)`, { do: "card" }],
+        [`${ASK}(?:quais (?:sao )?)?(?:qual (?:e )?)?(?:o |as )?(?:card|lutas)(?: principal| completo)? (?:d[oe]|no) (?:proximo )?${UFC}(?: (?:de )?${DAY})?|${ASK}quem (?:vai lutar|luta|briga|vai brigar) (?:no|n?o proximo|nesse) ${UFC}(?: (?:de )?${DAY})?|${ASK}quem (?:luta|vai lutar) (?<day>hoje|amanha|sabado|no sabado) no ${UFC}`, { do: "card" }],
+        [`${ASK}(?:quando|que dia|que horas|qual)(?: e| vai ser| tem| comeca)?(?: o)?(?: proximo)?(?: evento d[oe])? ${UFC}|${ASK}(?:o )?proximo (?:evento d[oe] )?${UFC}|${UFC}`, { do: "next" }],
+        [`${ASK}(?:quando|que dia|que horas|contra quem)(?: e que)? (?:o |a )?${WHO} (?:luta|vai lutar)(?: de novo)?(?: no ${UFC})?|${ASK}(?:quando|que dia|que horas)(?: e que)? (?:e )?(?:a )?(?:proxima )?luta d[oa] (?<who>[a-z][a-z .'-]{2,40}?)|${ASK}(?:quando|que dia) (?:luta|vai lutar) (?:o |a )?(?<who>[a-z][a-z .'-]{2,40}?)`, { do: "fighter" }]
+      ].map(([shape, wish]) => [whole(`(?:${shape})`), wish]);
+      var NOBODY = /^(?:ele|ela|eles|voce|eu|a gente|isso|quem|time|meu time|proximo|alguem|filho|filha|meu .*|minha .*)$/;
+      function understandUfc(flat) {
+        if (flat.length > 120) return null;
+        for (const [shape, wish] of RULES) {
+          const m = shape.exec(flat);
+          if (!m) continue;
+          const said = (kind) => Object.entries(m.groups ?? {}).find(([key, value]) => value && key.startsWith(kind))?.[1].trim();
+          const name = said("who");
+          if (name && NOBODY.test(name)) continue;
+          const on = DAYS[said("day")];
+          return { type: "ufc", ...wish, ...name && { who: name }, ...on !== void 0 && { day: on } };
+        }
+        return null;
+      }
+      module.exports = { understandUfc };
+    }
+  });
+
+  // ../src/main/streams.js
+  var require_streams = __commonJS({
+    "../src/main/streams.js"(exports, module) {
+      "use strict";
+      var q = encodeURIComponent;
+      var SERVICES = {
+        netflix: { name: "Netflix", na: "na", say: "net ?flix|netiflix", from: /^netflix/i, direct: /^https:\/\/www\.netflix\.com\/title\/\d+$/, home: "https://www.netflix.com/browse", search: (t) => `https://www.netflix.com/search?q=${q(t)}` },
+        crunchyroll: { name: "Crunchyroll", na: "na", say: "crunchy ?roll|crunch ?roll|crunchy", from: /^crunchyroll/i, home: "https://www.crunchyroll.com/pt-br", search: (t) => `https://www.crunchyroll.com/pt-br/search?q=${q(t)}` },
+        prime: { name: "Prime Video", na: "no", say: "(?:amazon )?prime(?: video)?|amazon", from: /^(?:amazon )?prime video|^freevee/i, home: "https://www.primevideo.com", search: (t) => `https://www.primevideo.com/search?phrase=${q(t)}` },
+        hbo: { name: "HBO Max", na: "na", say: "hbo(?: max)?|max", from: /^(?:hbo|max$)/i, direct: /^https:\/\/(?:www|play)\.hbomax\.com\/(?:show|series)\/[\w/-]+$/, home: "https://www.hbomax.com" },
+        disney: { name: "Disney+", na: "no", say: "disney(?: ?\\+| ?plus)?|star ?\\+|star plus", from: /^(?:disney\+|hulu|fx)/i, home: "https://www.disneyplus.com" },
+        apple: { name: "Apple TV", na: "na", say: "apple(?: tv)?(?: ?\\+| plus)?", from: /^apple tv/i, direct: /^https:\/\/tv\.apple\.com\/show\/[\w./-]+$/, home: "https://tv.apple.com" },
+        paramount: { name: "Paramount+", na: "no", say: "paramount(?: ?\\+| plus)?", from: /^paramount\+/i, home: "https://www.paramountplus.com" },
+        globoplay: { name: "Globoplay", na: "no", say: "globo ?play", from: /^(?:globoplay|tv globo|rede globo)/i, home: "https://globoplay.globo.com", search: (t) => `https://globoplay.globo.com/busca/?q=${q(t)}` }
+      };
+      var named = (said) => Object.keys(SERVICES).find((key) => new RegExp(`^(?:${SERVICES[key].say})$`).test(String(said ?? "").trim())) ?? null;
+      function guess({ channel, anime }) {
+        return Object.keys(SERVICES).find((key) => SERVICES[key].from.test(channel ?? "")) ?? (anime ? "crunchyroll" : null);
+      }
+      function address(key, { name, site }) {
+        const service = SERVICES[key];
+        if (!service) return null;
+        return service.direct?.test(site ?? "") ? site : service.search?.(name) ?? service.home;
+      }
+      var at = (key) => `${SERVICES[key].na} ${SERVICES[key].name}`;
+      var SAID = Object.values(SERVICES).map(({ say }) => say).join("|");
+      module.exports = { named, guess, address, at, SAID };
+    }
+  });
+
+  // ../src/main/whatsnew.js
+  var require_whatsnew = __commonJS({
+    "../src/main/whatsnew.js"(exports, module) {
+      "use strict";
+      var DAY = 864e5;
+      var LATELY = 7 * DAY;
+      var PLAYED = 2 * DAY;
+      var MOST = 6;
+      var and = (items) => items.length > 1 ? `${items.slice(0, -1).join(", ")} e ${items.at(-1)}` : items[0];
+      var capital = (text) => text[0].toUpperCase() + text.slice(1);
+      var stop = (text) => capital(text.trim()).replace(/[.\s]*$/, ".");
+      function followed({ shows, football, cs, ufc }) {
+        return [...(shows?.shows ?? []).map(({ name }) => name), ...football?.team ? [football.team.name] : [], ...cs?.teams?.on ? (cs.teams.teams ?? []).map(({ name }) => name) : [], ...ufc?.alerts ? ["UFC"] : []];
+      }
+      function own({ shows, football, ufc, brief }, now) {
+        const lines = [];
+        const add = (read) => {
+          try {
+            lines.push(...read());
+          } catch (err) {
+            console.error("[novidades]", err.message);
+          }
+        };
+        add(() => (shows?.shows ?? []).filter(({ last }) => last && last.at <= now && now - last.at < LATELY).sort((a, b) => b.last.at - a.last.at).map((show) => `Saiu episódio novo de ${show.name}${shows.place(show)}`));
+        add(() => {
+          const game = (football?.games.get(football.team?.id)?.list ?? []).filter((one) => one.over && now - one.start < PLAYED).sort((a, b) => b.start - a.start)[0];
+          return game ? [football.tell(game, true).say] : [];
+        });
+        add(() => {
+          const event = ufc?.alerts ? ufc.last() : null;
+          const main = event && now - event.start < PLAYED * 2 && event.bouts.find((bout) => bout.over);
+          return main ? [`No ${event.title}, ${ufc.result(main)}`] : [];
+        });
+        add(() => {
+          const events = brief?.events() ?? [];
+          return events.length ? [`Hoje tem ${and(events.slice(0, 3))}`] : [];
+        });
+        add(() => brief ? brief.billLines(brief.due()) : []);
+        return lines.map(stop).slice(0, MOST);
+      }
+      async function whatsNew(from, { mine = false, news = async () => null, now = Date.now() } = {}) {
+        const lines = own(from, now);
+        const names = followed(from);
+        if (mine) {
+          if (lines.length) return { say: lines.join(" "), title: "O que há de novo", text: lines.join("\n") };
+          if (names.length) return { say: `Nada de novo por enquanto. Estou de olho em ${and(names.length > 4 ? [...names.slice(0, 4), `mais ${names.length - 4}`] : names)}.` };
+          return { say: "Ainda não acompanho nada para você. Me diga, por exemplo: eu assisto One Piece. Ou: eu torço para o Santos." };
+        }
+        const heads = await news().catch(() => null);
+        if (!heads?.rows?.length) return lines.length ? { say: lines.join(" "), title: "O que há de novo", text: lines.join("\n") } : { say: "Não consegui buscar as notícias agora, e no que você acompanha não há nada de novo." };
+        if (!lines.length) return heads;
+        const two = heads.rows.slice(0, 2).map(({ stem }) => stem.replace(/[.\s]+$/, ""));
+        return { say: lines.join("\n"), aloud: `${lines.join(" ")} Nas notícias: ${two.join(". ")}.`, rows: heads.rows.slice(0, 4) };
+      }
+      var HEAD = "(?:(?:otto|oi|e ai|e|entao|agora|nao|nao quero|bom dia|boa tarde|boa noite|ta|ok) )*(?:(?:eu )?(?:quero|queria|gostaria)(?: saber| ver| ouvir| que (?:voce|vc))? )?";
+      var TELL = "(?:(?:(?:voce|vc) )?(?:pode |consegue )?(?:me )?(?:cont|fal|mostr|atualiz|pass)(?:a|e|ar)(?: ai)? |(?:me )?(?:diz|diga|da|de|traz) )?";
+      var NEWS = "(?:(?:quais|que|qual|tem|teve|ha|alguma?|as|a|uma?|sao|e|foram|todas|minhas|ultimas|suas) )*novidades?(?: (?:que )?(?:tem|voce tem|temos|ha))?";
+      var TAIL = "(?: (?:ai|por favor|otto|pra mim|para mim|de hoje|do dia|hoje|agora|dessa semana|da semana))*";
+      var MINE = "(?:(?:sobre|de|do|da|das|dos|d?aquilo|daquele|daquela) )*(?:(?:isso|aquilo|coisas?|assuntos?|tudo|o|as|os|que|minhas?|meus?|negocios?|lances?) )*(?:(?:eu )?(?:(?:ja )?(?:te |lhe )?(?:falei|disse|contei|pedi|passei|mencionei)|(?:acompanho|sigo|gosto|assisto|curto|te falo))|(?:voce )?(?:acompanha|segue|guardou|sabe)(?: (?:pra|para) mim)?)(?: (?:pra|para|com) voce)?";
+      var ALL = new RegExp(`^${HEAD}${TELL}(?:${NEWS}|(?:o que|oq) (?:e que )?(?:tem|ha|temos|rolou|aconteceu) de (?:novo|bom|novidade))${TAIL}$`);
+      var OWN = new RegExp(`^${HEAD}${TELL}(?:${NEWS}|(?:o que|oq) (?:tem|ha|saiu) de novo) ${MINE}${TAIL}$`);
+      function understandWhatsNew(flat) {
+        if (flat.length > 140) return null;
+        if (ALL.test(flat)) return { type: "whatsnew" };
+        return OWN.test(flat) ? { type: "whatsnew", mine: true } : null;
+      }
+      module.exports = { whatsNew, understandWhatsNew };
+    }
+  });
+
+  // ../src/main/leisurewords.js
+  var require_leisurewords = __commonJS({
+    "../src/main/leisurewords.js"(exports, module) {
+      "use strict";
+      var { named, SAID } = require_streams();
+      var { understandWhatsNew } = require_whatsnew();
+      var TAIL = "(?: (?:por favor|otto|pra mim|para mim|ai|agora|comigo))*";
+      var whole = (shape) => new RegExp(`^(?:otto )?(?:${shape})${TAIL}$`);
+      var NAME = "(?<name>[a-z0-9][a-z0-9 .'-]{1,60}?)";
+      var STOP = "(?:para|pare|parar|nao precisa|deixa)(?: mais)?(?: de)?";
+      var EPISODE = "(?:episodios?|capitulos?|temporadas?)";
+      var NEW = `(?:(?:um |uma |o |a )?(?:(?:nov[oa]s?|proxim[oa]s?) ${EPISODE}|${EPISODE} (?:nov[oa]s?|seguintes?)))`;
+      var FREE = "(?:gratis|gratuitos?|de graca)";
+      var GAME = "(?:jogos?|games?)";
+      var PLAYING = "(?:enquanto (?:eu )?(?:jogo|estou jogando|to jogando|tou jogando|estiver jogando)|quando (?:eu )?(?:estiver jogando|for jogar|jogar|to jogando|estou jogando)|(?:durante|no meio d)(?: ?[oa]s?)? (?:jogos?|partidas?)|n[oa]s? (?:jogos?|partidas?)|no ouvido)";
+      var MINE = "(?:(?:as |todas as )?(?:minhas )?mensagens|(?:o )?(?:meu )?(?:whatsapp|zap))";
+      var RULES = [
+        // séries
+        [`(?:(?:me )?(?:mostra|fala|diz|conta|ve|ver|quero ver) )?(?:(?:quais|que|tem|teve|quais sao)(?: as| os| alguma?)? |as |os )?(?:novidades?|lancamentos?|estreias?|${NEW})(?: que sairam| que tem)? (?:d[aeo]s?|n[ao]s?|em|pel[ao])(?: (?:series|minhas))? ?(?:(?<name>${SAID})|streamings?|series)(?: (?:hoje|(?:d?essa|nessa|da) semana))?|(?:me )?(?:mostra |fala |diz )?(?:o que|oq) (?:e que )?(?:(?:tem|ha) de nov[oa](?:s)?|(?:saiu|estreou|lancou|chegou|entrou)(?: de novo)?) (?:n[ao]s?|em|pel[ao]) (?:(?<name>${SAID})|streamings?)(?: (?:hoje|(?:d?essa|nessa|da) semana))?`, { type: "shows", do: "new" }],
+        [`${STOP} (?:me )?(?:acompanhar?|seguir|avisar?)(?: d[eao])? (?:a |o )?(?:serie|anime|novela|desenho) ${NAME}|${STOP} (?:me )?avisar? (?:d[eo]s? |quando (?:sair|tiver) )(?:os )?${NEW} d[eao]s? ${NAME}`, { type: "shows", do: "unfollow" }],
+        [`(?:acompanha|acompanhe|segue|siga|quero (?:acompanhar|seguir))(?: pra mim| para mim)? (?:a |o )?(?:serie|anime|novela|desenho) ${NAME}|(?:me )?avis(?:a|e|ar) (?:quando (?:sair|lancar|tiver|chegar)|d[eo]s?) (?:os )?${NEW} d[eao]s? (?:(?:serie|anime|novela|desenho) )?${NAME}|(?:estou|to|tou|comecei a) (?:vendo|assistindo|ver|assistir) (?:a |o )?(?:serie|anime) ${NAME}`, { type: "shows", do: "follow" }],
+        [`(?:quais|que) (?:series|animes)(?: que)? (?:eu |voce )?(?:acompanho|acompanha|sigo|segue|to vendo|estou vendo)|(?:mostra |ver )?(?:as )?minhas series|(?:quando|que dia)(?: e que)? (?:sai|saem|tem|vai ter|vai sair|lanca)(?: o| os)? ${NEW}|(?:mostra |quais (?:sao )?)?(?:os )?proximos episodios`, { type: "shows", do: "list" }],
+        [`(?:tem|saiu|sai|vai sair|vai ter|quais|que)(?: algum)? ${NEW}(?: (?:saem|sai|tem|das minhas series|de alguma serie))? (?:hoje|(?<week>(?:n?ess?a|n?esta) semana))|(?:tem|saiu) ${NEW}(?: hoje)?(?: das minhas series| de alguma serie)?`, { type: "shows", do: "week" }],
+        [`(?:quando|que dia)(?: e que)? (?:sai|lanca|estreia|chega|vai sair|tem|e)(?: o| a)? ${NEW} d[eao]s? (?:(?:serie|anime|novela|desenho) )?${NAME}|(?:quando|que dia) (?:volta|estreia) (?:a |o )?(?:serie|anime) ${NAME}`, { type: "shows", do: "next" }],
+        [`(?:onde|em (?:qual|que) (?:streaming|servico|app|lugar)|em qual)(?: (?:e que|que))? (?:passa|tem|esta|ta|eu vejo|vejo|assisto|eu assisto|da pra ver|consigo ver|da pra assistir)(?: a| o)? (?:(?:serie|anime|novela|desenho) )?${NAME}`, { type: "shows", do: "where", only: true }],
+        [`(?:abre|abrir|abra|bota|coloca|poe|toca|assiste|quero (?:ver|assistir|continuar)|continua|bora (?:ver|assistir)|vamos (?:ver|assistir))(?: pra mim)? (?:a |o )?(?:minha |meu )?(?:serie|anime|novela|desenho) ${NAME}`, { type: "shows", do: "watch" }],
+        // jogos grátis
+        [`(?:${STOP}|nao) (?:me )?avis(?:ar|a|e)(?: mais)? (?:d[eoa]s?|sobre|quando (?:tiver|sair|houver)) ${GAME} ${FREE}`, { type: "freebies", do: "alerts", on: false }],
+        [`(?:me )?avis(?:a|e|ar) (?:d[eoa]s?|sobre|quando (?:tiver|sair|houver|aparecer|derem|der)) (?:algum |um |os )?${GAME} ${FREE}(?: da semana)?|(?:me )?avis(?:a|e|ar) quando (?:algum |um )${GAME} (?:ficar|estiver) ${FREE}`, { type: "freebies", do: "alerts", on: true }],
+        [`(?:(?:me )?(?:mostra|fala|diz|ve|ver|quero ver) )?(?:quais|que|qual|tem|cade|os|o|quais sao os|qual e o)?(?: algum)? ?${GAME} (?:que )?(?:(?:estao|esta|tao|ta|ficaram|ficou) )?${FREE}(?: (?:da|d?essa|nessa|na) (?:semana|epic(?: games)?|steam)| hoje| tem)?`, { type: "freebies", do: "list" }],
+        // mensagens no ouvido
+        [`${STOP} (?:me )?(?:ler|le|falar|contar) (?:${MINE}|as dos grupos) ${PLAYING}|nao (?:le|leia|fala)(?: mais)? ${MINE} ${PLAYING}`, { type: "whisper", on: false }],
+        [`(?:pode )?(?:le|leia|ler|fala|fale|me conta|conta|me fala) (?:${MINE}|as que chegarem) ${PLAYING}(?<groups>,? (?:e )?(?:(?:d?as|d?os|as dos|nos) )?grupos(?: tambem)?)?|(?:enquanto|quando) (?:eu )?(?:jogo|estiver jogando|for jogar|jogar) (?:le|leia|fala|me fala) ${MINE}`, { type: "whisper", on: true }],
+        [`(?:le|leia|fala) (?:tambem )?(?:as |as mensagens )?d?[oa]s grupos (?:tambem )?${PLAYING}`, { type: "whisper", on: true, groups: true }],
+        [`${STOP} (?:ler|falar) (?:as |as mensagens )?d[oa]s grupos ${PLAYING}|nao (?:le|leia) (?:as )?(?:mensagens )?d[oa]s grupos ${PLAYING}`, { type: "whisper", on: true, groups: false }],
+        // a voz do bicho
+        [`(?:fala|fale|falar|volta(?: a falar)?|usa|use) (?:com |a |pra |para )?(?:a )?(?:sua |tua )?voz (?:normal|de sempre|de antes|original)|(?:tira|desliga|para com) (?:a |as )?vo(?:z|zes) (?:d[eo]s? )?(?:bichos?|animal|animais)|para de imitar (?:o |os )?(?:bichos?|animais)`, { type: "pet-voice", on: false }],
+        [`(?:fala|fale|falar) (?:com |que nem |igual |como )(?:a )?(?:voz (?:d[eo]s? )?)?(?:um |o |os )?(?:bichos?|animal|animais)|(?:liga|volta com|ativa|quero|coloca|usa) (?:a |as )?vo(?:z|zes) (?:d[eo]s? )?(?:bichos?|animal|animais)`, { type: "pet-voice", on: true }]
+      ].map(([shape, wish]) => {
+        let n = 0;
+        return [whole(shape.replace(/\(\?<name>/g, () => `(?<name${++n}>`)), wish];
+      });
+      var ON = new RegExp(`^(.+?) (?:n[ao]|pel[ao]|d[ao]) (${SAID})$`);
+      function understandLeisure(flat) {
+        if (flat.length > 140) return null;
+        const latest = understandWhatsNew(flat);
+        if (latest) return latest;
+        for (const [shape, wish] of RULES) {
+          const m = shape.exec(flat);
+          if (!m) continue;
+          const { week, groups, ...names } = m.groups ?? {};
+          const name = Object.entries(names).find(([key, value]) => value && key.startsWith("name"))?.[1].trim();
+          if (wish.only && !/(?:streaming|servico|app|serie|anime|novela|desenho|passa) /.test(flat)) continue;
+          const { only, ...rest } = wish;
+          if (wish.do === "new") return { ...rest, ...name && { on: named(name) } };
+          const place = wish.type === "shows" && name?.match(ON);
+          if (wish.type === "shows" && name && /\b(?:anime|desenho) /.test(flat)) rest.kind = "anime";
+          if (place) return { ...rest, name: place[1], on: named(place[2]) };
+          return { ...rest, ...name && { name }, ...wish.do === "week" && { today: !week }, ...groups && { groups: true } };
+        }
+        return null;
+      }
+      module.exports = { understandLeisure };
+    }
+  });
+
+  // ../src/main/showswords.js
+  var require_showswords = __commonJS({
+    "../src/main/showswords.js"(exports, module) {
+      "use strict";
+      var { named, SAID } = require_streams();
+      var KIND = "(?:series?|seriados?|animes?|novelas?|desenhos?|doramas?)";
+      var NEW = "(?:(?:um |uma |o |a |os |as )?(?:(?:nov[oa]s?|proxim[oa]s?) (?:episodios?|capitulos?|temporadas?)|(?:episodios?|capitulos?|temporadas?)(?: nov[oa]s?)?))";
+      var NAMES = "(?<name>[a-z0-9][a-z0-9 .,&:+!-]{1,160}?)";
+      var WATCH = "(?:assisto|vejo|acompanho|sigo|curto|(?:estou|to|tou) (?:assistindo|vendo|acompanhando)|gosto(?: de (?:ver|assistir))?|quero (?:acompanhar|seguir|ver|assistir))";
+      var THE = "(?:(?:o|a|os|as) )?";
+      var MINE = "(?:(?:os|as|a|na|nas|nos|minha|minhas|meu|meus|sua|suas|seu|seus) )*";
+      var KEEP = "(?:adiciona|coloca|bota|poe|salva|guarda|anota|inclui|acrescenta|marca|adicionar|colocar|botar|por|salvar|guardar|anotar|incluir)";
+      var NEWS = "(?:atualizac(?:ao|oes)|novidades?|avisos?|notificac(?:ao|oes))";
+      var TAIL = "(?: (?:por favor|otto|pra mim|para mim|ai|agora|tambem|comigo))*";
+      var SURE = [
+        [`${KEEP} (?:a palavra )?(?:que )?${THE}(?:${KIND} )?${NAMES} (?:n[ao]s?|em|para|pra) ${MINE}(?:lista (?:de|dos|das) ${MINE})?${KIND}(?: que (?:eu )?${WATCH})?`, "follow"],
+        [`(?:${KEEP}|lembra|lembrar) que (?:eu )?${WATCH} ${THE}${KIND} ${NAMES}`, "follow"],
+        [`(?:(?:os|as|o|a) )?(?:meus|minhas|meu|minha) (?:lista de )?${KIND}(?: (?:favorit[oa]s?|preferid[oa]s?))?(?: que (?:eu )?${WATCH})? (?:sao|e|:) ${NAMES}`, "follow"],
+        [`(?:(?:os|as|o|a) )?${KIND} que (?:eu )?${WATCH}(?: (?:sao|e|:))? ${NAMES}`, "follow"],
+        [`(?:eu )?(?:${WATCH}|comecei a (?:ver|assistir)) ${THE}${KIND} (?:de |chamad[oa] )?${NAMES}`, "follow"],
+        [`(?:eu )?quero (?:saber|ser avisado|receber aviso) (?:quando|se) (?:sair|sai|saiu|lancar|lanca|lancou|tiver|tem|chegar|for sair)(?: algum)? ${NEW} d[eao]s? ${THE}(?:${KIND} )?${NAMES}`, "follow"],
+        [`(?:(?:eu )?quero (?:saber|receber|ter|ver) |me (?:manda|da|passa|avisa(?: d[aeo]s?)?) )(?:${THE}|d[aeo]s? )${NEWS} (?:d[aeo]s? |sobre )${THE}${KIND} ${NAMES}`, "follow"],
+        [`(?:tira|tire|tirar|remove|remover|apaga|apagar) ${THE}(?:${KIND} )?${NAMES} (?:d[ao]s?|de) ${MINE}(?:lista (?:de|dos|das) ${MINE})?${KIND}`, "unfollow"],
+        [`(?:mostra |mostrar |ver |ve |abre |lista |quero ver |quais sao )?${THE}(?:meus|minhas) (?:lista de )?${KIND}|(?:mostra |ver |abre )?(?:a )?(?:minha )?lista de ${KIND}|(?:quais|que) ${KIND} (?:e que |que )?(?:eu |voce )?(?:${WATCH}|acompanha|segue|tem guardad[oa]s?|guardou|salvou)`, "list"],
+        [`(?:${NEWS}|${NEW}) d[ao]s ${MINE}${KIND}|(?:tem|saiu|teve) (?:${NEWS}|${NEW}) d[ao]s ${MINE}${KIND}`, "week"],
+        [`(?:ja )?(?:tem|saiu|sai|vai ter|vai sair|lancou)(?: algum)? ${NEW} d[eao]s? ${THE}(?:${KIND} )?${NAMES}`, "next"]
+      ];
+      var LOOSE = [
+        [`(?:nao (?:quero )?(?:mais )?(?:assisto|vejo|acompanho|sigo|acompanhar|seguir)(?: mais)?|parei de (?:ver|assistir|acompanhar|seguir)|(?:para|pare|parar|pode parar|deixa) de (?:acompanhar|seguir|me avisar d[eao]s?|avisar d[eao]s?)) ${THE}(?:${KIND} )?${NAMES}`, "unfollow"],
+        [`(?:(?:${KEEP}|lembra|lembrar) que )?(?:eu )?(?:assisto|acompanho|sigo|gosto de (?:ver|assistir)|(?:estou|to|tou) (?:assistindo|acompanhando)|comecei a (?:ver|assistir)|quero (?:acompanhar|seguir)) (?:muito )?${NAMES}`, "follow"],
+        [`(?:acompanha|acompanhe|acompanhar|segue|siga|seguir)(?: pra mim)? ${NAMES}`, "follow"],
+        [`(?:me )?avis(?:a|e|ar) (?:d[eao]s?|sobre|quando (?:sair|lancar|voltar)) ${NAMES}`, "follow"],
+        [`(?:(?:eu )?quero (?:saber |receber |ter |ver )?|me (?:manda|da|passa|avisa(?: d[aeo]s?)?) )(?:${THE}|d[aeo]s? )${NEWS} (?:d[aeo]s? |sobre )${NAMES}`, "follow"],
+        [`${KIND} ${NAMES}`, "next"]
+      ];
+      var read = (rules) => rules.map(([shape, act]) => [new RegExp(`^(?:otto )?(?:${shape})${TAIL}$`), act]);
+      var [sure, loose] = [read(SURE), read(LOOSE)];
+      var COMMON = /^(?:[oa]s? )?(?:um|uma|uns|umas|isso|isto|esse|essa|esses|essas|este|esta|ele|ela|eles|voce|vc|meu|minha|meus|minhas|seu|sua|muito|muita|tudo|todos?|todas?|nada|algo|jogos?|partidas?|placar|times?|filmes?|videos?|canal|canais|youtube|twitch|noticias?|tv|televisao|preco|site|pagina|mensagens?|que|quando|se|de|da|do|no|na|em|com|por|pra|para|hoje|amanha|windows|programas?|aplicativos?|lives?|conta|contas|gastos?|eventos?|lutas?|lutador|aulas?|reuniao|series?|animes?|novelas?|desenhos?)(?: |$)/;
+      var ON = new RegExp(`^(.+?) (?:n[ao]|pel[ao]|d[ao]) (${SAID})$`);
+      function split(said) {
+        return said.split(/\s*[,+]\s*(?:e )?/).map((name) => name.replace(/^[\s:.-]+|[\s:.!-]+$/g, "").replace(/^(?:e )?(?:(?:o|a|do|da|de) )?(?:serie|anime|novela|desenho|dorama) (?:de )?/, "").trim()).filter((name) => name.length > 1).slice(0, 20);
+      }
+      function read1(rules, flat) {
+        for (const [shape, act] of rules) {
+          const m = shape.exec(flat);
+          if (!m) continue;
+          const said = m.groups?.name;
+          if (act === "list") return { type: "shows", do: "list" };
+          if (act === "week") return { type: "shows", do: "week", today: false };
+          let names = split(said ?? "");
+          if (!names.length) return null;
+          const place = names.at(-1).match(ON);
+          if (place) names = [...names.slice(0, -1), place[1]];
+          const kind = /\b(?:animes?|desenhos?)\b/.test(flat) ? "anime" : /\b(?:series?|seriados?|novelas?|doramas?)\b/.test(flat) ? "serie" : null;
+          return { type: "shows", do: act, ...names.length > 1 && act !== "next" ? { names } : { name: names[0] }, ...kind && { kind }, ...place && { on: named(place[2]) } };
+        }
+        return null;
+      }
+      var tidy = (flat) => flat.replace(/[;!?…"“”‘’'()]/g, " ").replace(/\s*:(?!\d)\s*/g, " : ").replace(/\.(?=\s|$)/g, " ").replace(/ (?:sao|e) : /g, " : ").replace(/\s+/g, " ").trim();
+      var understandShows = (flat) => flat.length > 240 ? null : read1(sure, tidy(flat));
+      function guessShows(flat) {
+        if (flat.length > 240) return null;
+        const wish = read1(loose, tidy(flat));
+        if (!wish) return null;
+        const names = wish.names ?? [wish.name];
+        return names.some((name) => COMMON.test(name) || name.split(" ").length > 7) ? null : { ...wish, loose: true };
+      }
+      module.exports = { understandShows, guessShows };
+    }
+  });
+
+  // ../src/main/shorthand.js
+  var require_shorthand = __commonJS({
+    "../src/main/shorthand.js"(exports, module) {
+      "use strict";
+      var LONG = {
+        hj: "hoje",
+        oq: "o que",
+        oque: "o que",
+        oqe: "o que",
+        q: "que",
+        pq: "por que",
+        vc: "você",
+        vcs: "vocês",
+        ce: "você",
+        qnd: "quando",
+        qdo: "quando",
+        qto: "quanto",
+        qnt: "quanto",
+        qnto: "quanto",
+        qtos: "quantos",
+        qts: "quantos",
+        qntos: "quantos",
+        qtas: "quantas",
+        tb: "também",
+        tbm: "também",
+        msg: "mensagem",
+        msgs: "mensagens",
+        ep: "episódio",
+        eps: "episódios",
+        kd: "cadê",
+        cade: "cadê",
+        dps: "depois",
+        mt: "muito",
+        mto: "muito",
+        ñ: "não",
+        pfv: "por favor",
+        pfvr: "por favor",
+        pfvor: "por favor",
+        vlw: "valeu",
+        obg: "obrigado",
+        add: "adiciona",
+        amnh: "amanhã",
+        dnv: "de novo",
+        aki: "aqui",
+        notf: "notificação",
+        temp: "temporada"
+      };
+      var WORD = new RegExp(`(?<=^|[\\s,;(])(?:${Object.keys(LONG).join("|")})(?=$|[\\s,;)?!]|\\.(?:\\s|$))`, "giu");
+      var MOST = 160;
+      var EDGE = "(?=$|[\\s,?!.])";
+      var HEAD = "^((?:[\\p{L}]{1,6}[,.]?\\s+)?)";
+      var EAR = [
+        [new RegExp(`${HEAD}(?:qu?q?[ua]*n?ant|q[ua]+nt|quant|qanto|qunto)(?:o?(?=\\s+(?:t|t[aá]l?|est[aá]|o|custa|vale|é)${EDGE}))`, "iu"), "$1quanto"],
+        [new RegExp(`${HEAD}qu?a?nto?s? ?t[aá]${EDGE}`, "iu"), "$1quanto tá"],
+        [new RegExp(`${HEAD}(quantos?|quando|como|onde|aonde|cad[eê]) (?:tal|dal|t)(?=\\s+\\p{L})`, "iu"), "$1$2 tá"]
+      ];
+      function spell(text) {
+        if (text.length > MOST || /[\n"“”«]|https?:/i.test(text)) return null;
+        const heard = EAR.reduce((said, [shape, right]) => said.replace(shape, right), text);
+        const long = heard.replace(WORD, (word) => {
+          const whole = LONG[word.toLowerCase()];
+          return new RegExp("^\\p{Lu}\\p{Ll}", "u").test(word) ? whole[0].toUpperCase() + whole.slice(1) : whole;
+        });
+        return long === text ? null : long;
+      }
+      module.exports = { spell };
+    }
+  });
+
+  // ../src/main/followwords.js
+  var require_followwords = __commonJS({
+    "../src/main/followwords.js"(exports, module) {
+      "use strict";
+      var LASTS = 3 * 6e4;
+      var AND = /^(?:mas |entao )?e (?:(?:para|pra|quanto a|sobre|se for) )?(.{2,40})$/;
+      var MORE = /^(?:(?:pode )?(?:so )?(?:mais|aumenta mais)(?: (?:um pouco|um pouquinho|uma vez|ainda))?|de novo|outra vez|outra|repete)$/;
+      var LESS = /^(?:menos(?: (?:um pouco|um pouquinho))?|agora menos)$/;
+      var DAY = /^(?:hoje|amanha|ontem)$/;
+      var TIME = /^(?:hoje|ontem|(?:n?ess?[ea]|n?est[ea]|n?[oa]) (?:semana|mes|ano)(?: passad[oa])?|semana passada|mes passado|ano passado|em [a-z]+)$/;
+      var plain = (name) => name.replace(/^(?:o|a|os|as|no|na|do|da) /, "");
+      var WAYS = {
+        rate: money,
+        quote: money,
+        football: (rest) => DAY.test(rest) ? [`jogos de ${rest}`] : /^(?:o|a) [a-z0-9 ]{3,30}$/.test(rest) ? [`quando ${rest} joga`] : [],
+        "money-ask": (rest) => TIME.test(rest) ? [`quanto gastei ${rest}`] : /^com /.test(rest) ? [`quanto gastei ${rest}`] : [],
+        lamp: (rest, { do: did }) => ["on", "off"].includes(did) && /^(?:a|as|o) /.test(rest) ? [`${did === "on" ? "acende" : "apaga"} ${/luz/.test(rest) ? rest : `a luz ${/^(?:a|o) d[aeo] /.test(rest) ? rest.slice(2) : rest.replace(/^(?:a|o|as) /, (the) => the === "o " ? "do " : "da ")}`}`] : [],
+        "open-app": (rest) => [`abre ${rest}`],
+        "close-app": (rest) => [`fecha ${rest}`],
+        creature: (rest) => [`vira ${rest}`],
+        color: (rest) => [`fica ${rest}`]
+      };
+      var KIN = { rate: ["rate", "quote"], quote: ["rate", "quote"] };
+      function money(rest) {
+        return /^(?:o|a|em) /.test(rest) ? [`quanto ta ${rest}`, `quanto ta a acao da ${plain(rest)}`] : [];
+      }
+      function again({ type, ...wish }, back) {
+        const key = type === "volume" && wish.change ? "change" : type === "light" && wish.do === "change" ? "by" : null;
+        if (key) {
+          const way = wish.way ?? Math.sign(wish[key]);
+          return { type, ...wish, way, [key]: Math.abs(wish[key]) * (back ? -way : way) };
+        }
+        if (type === "media" && !back && ["next", "previous"].includes(wish.action)) return { type, ...wish };
+        if (type === "chance" && !back) return { type, ...wish };
+        return null;
+      }
+      function follow(flat, last, read, now = Date.now()) {
+        if (!last || now - last.at > LASTS || now < last.at) return null;
+        if (MORE.test(flat) || LESS.test(flat)) return again(last.wish, LESS.test(flat));
+        const rest = flat.match(AND)?.[1];
+        const { type } = last.wish;
+        for (const whole of rest && WAYS[type]?.(rest, last.wish) || []) {
+          const wish = read(whole);
+          if (wish && (KIN[type] ?? [type]).includes(wish.type)) return wish;
+        }
+        return null;
+      }
+      module.exports = { follow };
+    }
+  });
+
+  // ../src/main/earwords.js
+  var require_earwords = __commonJS({
+    "../src/main/earwords.js"(exports, module) {
+      "use strict";
+      var END = "(?=[?.!,]*$|[\\s,?!.])";
+      var swap = (shape, to) => [new RegExp(shape.replace(/~/g, END), "iu"), to];
+      var SWAPS = [
+        swap("^(\\p{L})(?=\\1\\p{L})", ""),
+        // gagueja na primeira letra: "mMinhas séries"
+        swap("(?<=\\s)hoj~", "hoje"),
+        swap("(?<=\\s)noit~", "noite"),
+        swap("(?<=\\s)(?:ese|esse|este) m[eê]s?~", "esse mês"),
+        swap("^(?:q?u?q?[ua]*n?ant|qunto|qanto|quanto|quando) (?:gast|gastei|bastei)~", "quanto gastei"),
+        swap("^quanto (?:tenho|tem)(?: (?:uma?|minha?))?(?: na)? (?:conta?|ponta)(?=[?.!]*$)", "quanto tenho na conta"),
+        swap("^(?:t ?|em ?|tem)jogo~", "tem jogo"),
+        swap("^(?:v|va|vai|a) chov(?:er)?~", "vai chover"),
+        swap("^asc?ende(?:r)?(?: [aàoó])?(?= (?:luz|luzes|lua)~)", "acende a"),
+        swap("^(acende a) lua~", "$1 luz"),
+        swap("^(?:a ?pada|atraga|atalhe|atar) [aà] luz~", "apaga a luz"),
+        swap("^a?baix[oea](?: (?:o|um))? (?=(?:brilho|volume|som)~)", "abaixa o "),
+        swap("^(aumenta|abaixa) (?:o|um) (?:brido|brio)~", "$1 o brilho"),
+        swap("^(?:o que|por ?qu[eê]) (?:o )?(?:p[eê]c?|p[eê] ?[sc][eê]i?|pc|desc[eê])~(?=\\s+(?:est[aá]|t[aá]|anda))", "por que o PC"),
+        swap("^(por que o PC (?:est[aá]|t[aá])(?: t[aã]o| muito)?) lendo~", "$1 lento"),
+        swap("^(?:l[eê]i?|d[eê]) (?:isso|os) (?:para|pra) mim?~", "lê isso pra mim"),
+        swap("^tra?duzi? isso~", "traduz isso"),
+        swap("^mod[oa](?: o)? jogo~", "modo jogo"),
+        swap("^(?:venha|vinha|minha) s[eé]ries~", "minhas séries"),
+        swap("^bo?a? ?n[oi]?ite~", "boa noite"),
+        swap("^cancel o~", "cancela o"),
+        swap("^(?:aba|abo|abe|a ?bre) (?=\\p{L})", "abre "),
+        swap("^(?:t[aá] me|time(?: [eé])?)(?: de)? (?=[\\p{L}\\d]+(?: e \\p{L}+)? (?:segundos|minutos?|horas?)~)", "timer de "),
+        swap("^a nota (?=\\p{L}{3,}r\\s)", "anota "),
+        swap("^(?:i+r|viram?) (?=uma? )", "vira "),
+        swap("^(?:e|m|me|mi) (?:lemb|lembr[aeo]|lenda)(?=\\s)", "me lembra"),
+        swap("^me lembramanh[ãa]", "me lembra amanhã"),
+        swap("^(me lembra) (?=\\p{L}+r\\s)", "$1 de "),
+        swap("(?<=\\s)beb (?=[aá]gua~)", "beber "),
+        swap("(?<=\\s)e uma? ho(?:ra?)?(?=[.!]*$)", "em uma hora"),
+        swap("(?<=\\s)amanh[ãa] ?[àa](?=\\s+(?:uma|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|meio|\\d)~)", "amanhã às"),
+        // Só com a hora marcada, que ainda dá tempo de cancelar.
+        swap("^d(?:es|is|e)?l?ig[aeu]+ (?:o )?computado?r?(?:[àa]| [àa]s?)? (?=(?:uma|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|onze?|doze|\\d+) (?:horas )?d[ae]? (?:noite|manh[ãa]|tarde)~)", "desliga o computador às "),
+        swap("(?<=às )onz d(?=\\s)", "onze da"),
+        swap("(?<=às )20 e ([123])(?= horas)", "2$1")
+      ];
+      function mendHeard(text) {
+        if (text.length > 160) return null;
+        const right = SWAPS.reduce((said, [shape, to]) => said.replace(shape, to), text);
+        return right === text ? null : right;
+      }
+      var OPENING = /^(?:abr(?:e|a|ir)|abe|aber|abri)(?: (?:o|a|um|e|ess?e))? (?<name>[a-z0-9][a-z0-9 ]{3,24})$/;
+      var CLOSING = /^(?:fech(?:e|a|ar))(?: (?:o|a|um|e|ess?e))? ?(?<name>[a-z0-9][a-z0-9 ]{3,24})$/;
+      var PLAYS = /^(?:quando|ando)(?: (?:o|a|e))? (?<name>[a-z][a-z ]{3,24}) (?:joga|jogam|jog)$/;
+      function nearestName(name, names, { sound, distance }, most) {
+        const key = (text) => sound(text).replace(/^e(?=s[^aeiou])/, "");
+        const wanted = key(name);
+        let best = null;
+        for (const one of names) {
+          const own = key(one);
+          if (own.length < 5) continue;
+          const far = distance(wanted, own);
+          if (far <= Math.min(most, own.length < 6 ? 1 : most) && (!best || far < best.far)) best = { far, name: one };
+        }
+        return best?.name ?? null;
+      }
+      module.exports = { mendHeard, nearestName, OPENING, CLOSING, PLAYS };
+    }
+  });
+
+  // ../src/main/closewords.js
+  var require_closewords = __commonJS({
+    "../src/main/closewords.js"(exports, module) {
+      "use strict";
+      var { parseTimer } = require_parser();
+      var PC = "(?:(?:o|a|meu|esse|este) )*(?:pc|computador|notebook|maquina)";
+      var LATER = new RegExp(`^(?:(?:pode |quero )?(?:deslig(?:a|ar|ue)|(?<sleep>(?:poe|por|coloca|bota)))) ${PC}(?<bed> (?:pra|para) dormir| em suspensao)?(?: sozinho)? (?<when>(?:daqui|em|dentro de|as|a|ao|quando der) .+)$`);
+      var FIRST = new RegExp(`^(?<when>(?:daqui|em|dentro de|as) .+?) (?:deslig(?:a|ar|ue)) ${PC}$`);
+      var STAY = new RegExp(`^(?:cancela|cancelar|desiste d[eo]|nao precisa mais|nao) (?:o |de )?(?:desligamento|(?:deslig(?:a|ar|ue|ue mais|a mais)) ${PC})(?: mais| nao)?$`);
+      var CLOSE = /^(?:(?:pode|quero) )?(?:fech(?:a|e|ar)|encerr(?:a|e|ar)|sai(?:r)? d[oa])(?: ai)? (?:(?:o|a|meu|esse|este) )?(?:(?:programa|aplicativo|app|jogo|navegador)(?: d[oa]?| chamado)? )?(?<name>[a-z0-9][a-z0-9 .+-]{1,38}?)(?: (?:pra mim|para mim|ai|agora|por favor))*$/;
+      var NOT_APP = /^(?:tudo|todos|todas|isso|isto|el[ea]s?|janelas?|abas?|guias?|porta|olhos?|conta|mes|negocio|compra|arquivos?|documentos?|pdf|painel|ilha|tela|cortinas?|boca|bico|parentese|programas?|aplicativos?|app|jogo|navegador)\b/;
+      function understandLater(flat, now) {
+        if (STAY.test(flat)) return { type: "night", do: "cancel" };
+        const m = flat.match(LATER) ?? flat.match(FIRST);
+        if (!m || Boolean(m.groups.sleep) !== Boolean(m.groups.bed)) return null;
+        const time = parseTimer(`lembrete ${m.groups.when}`, now);
+        return time && !time.label ? { type: "night", do: "at", at: time.endsAt, sleep: Boolean(m.groups.sleep) } : null;
+      }
+      function understandClose(flat) {
+        const name = flat.match(CLOSE)?.groups.name;
+        return name && !NOT_APP.test(name) ? { type: "close-app", name } : null;
+      }
+      module.exports = { understandLater, understandClose };
+    }
+  });
+
+  // ../src/main/quotes.js
+  var require_quotes = __commonJS({
+    "../src/main/quotes.js"(exports, module) {
+      "use strict";
+      var BINANCE = "https://data-api.binance.vision/api/v3/klines?symbol=BTCBRL&interval=30m&limit=48";
+      var STOCKS = "https://brapi.dev/api/quote";
+      var KINDS = {
+        USD: { name: "Dólar", the: "O dólar", say: "dolar(?:es)?(?: comercial)?" },
+        EUR: { name: "Euro", the: "O euro", say: "euros?" },
+        BTC: { name: "Bitcoin", the: "O bitcoin", say: "(?:bitcoins?|bit coins?|bit ?coin|btc|bi[tc]?[ckq]?u?[aeio]*[nm]h?|bot ?win)" },
+        PETR4: { name: "Petrobras", the: "A ação da Petrobras", say: "(?:petrobras|petr ?4)" },
+        VALE3: { name: "Vale", the: "A ação da Vale", say: "vale(?: ?3)?" },
+        ITUB4: { name: "Itaú", the: "A ação do Itaú", say: "(?:itau|itub ?4)" },
+        MGLU3: { name: "Magalu", the: "A ação da Magalu", say: "(?:magalu|magazine luiza|mglu ?3)" }
+      };
+      var ORDER = Object.keys(KINDS);
+      var FIRST = "USD";
+      var right = (n) => Number.isFinite(n) && n > 0;
+      var money = (n) => `R$ ${n.toLocaleString("pt-BR", n >= 1e4 ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      var percent = (n) => `${Math.abs(n).toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
+      function fromBank(rows) {
+        const all = rows.filter(({ value }) => right(value)).sort((a, b) => a.stamp < b.stamp ? -1 : 1);
+        if (!all.length) throw new Error("sem cotação");
+        const last = all.at(-1);
+        const before = all.findLast(({ stamp }) => stamp.slice(0, 10) < last.stamp.slice(0, 10));
+        const days = [...new Set(all.map(({ stamp }) => stamp.slice(0, 10)))].slice(-5);
+        return { price: last.value, move: before ? (last.value / before.value - 1) * 100 : null, points: all.filter(({ stamp }) => days.includes(stamp.slice(0, 10))).map(({ value }) => value), span: "nos últimos cinco dias úteis", source: "Banco Central" };
+      }
+      function fromBinance(rows) {
+        const points = (Array.isArray(rows) ? rows : []).map((row) => Number(row?.[4])).filter(right);
+        const open = Number(rows?.[0]?.[1]);
+        if (points.length < 2) throw new Error("sem cotação");
+        return { price: points.at(-1), move: right(open) ? (points.at(-1) / open - 1) * 100 : null, points, span: "nas últimas 24 horas", source: "Binance" };
+      }
+      function fromStocks(data) {
+        const one = data?.results?.[0];
+        if (!right(one?.regularMarketPrice) || one.currency !== "BRL") throw new Error("sem cotação");
+        const points = (Array.isArray(one.historicalDataPrice) ? one.historicalDataPrice : []).map(({ close }) => close).filter(right);
+        return { price: one.regularMarketPrice, move: Number.isFinite(one.regularMarketChangePercent) ? one.regularMarketChangePercent : null, points: [...points, one.regularMarketPrice], span: "no último dia de bolsa", source: "brapi.dev" };
+      }
+      var Quotes = class {
+        /** @param world  world.js: read(url, ler) e bulletins(moeda) */
+        constructor({ world, store, changed = () => {
+        } }) {
+          Object.assign(this, { world, store, changed });
+        }
+        /** A escolhida, ou null se ela tirou da tela. */
+        get kind() {
+          const kept = this.store.get("cotacao", FIRST);
+          return KINDS[kept] ? kept : null;
+        }
+        set(kind) {
+          this.store.set("cotacao", KINDS[kind] ? kind : "nenhuma");
+          this.changed();
+        }
+        async read(kind) {
+          if (kind === "BTC") return fromBinance(await this.world.read(BINANCE, JSON.parse));
+          if (kind === "USD" || kind === "EUR") return fromBank(await this.world.bulletins(kind));
+          return fromStocks(await this.world.read(`${STOCKS}/${kind}?range=1d&interval=15m`, JSON.parse));
+        }
+        /** O que a tela mostra: { kind, name } na hora, e com price, move e points quando a fonte responde. null: nada escolhido. */
+        async view() {
+          const { kind } = this;
+          if (!kind) return null;
+          const { name } = KINDS[kind];
+          const got = await this.read(kind).catch(() => null);
+          if (!got) return { kind, name };
+          const flat = got.move === null || Math.abs(got.move) < 0.05;
+          return { kind, name, price: money(got.price), move: flat ? null : percent(got.move), up: got.move > 0, points: got.points.slice(-60), about: `${this.line(kind, got)} Fonte: ${got.source}.` };
+        }
+        line(kind, { price, move, span }) {
+          const turn = move === null ? "" : Math.abs(move) < 0.05 ? ", sem mudança" : `, ${move > 0 ? "subiu" : "caiu"} ${percent(move)}`;
+          return `${KINDS[kind].the} está em ${money(price)}${turn}${kind === "BTC" ? ` ${span}` : ""}.`;
+        }
+        /** wish: { do: 'ask' | 'show' | 'hide', kind } */
+        async plan({ do: what, kind }) {
+          if (what === "hide") return this.set(null), { say: "Tirei a cotação da tela inicial." };
+          if (!KINDS[kind]) return { say: "Na tela inicial eu mostro dólar, euro, bitcoin, Petrobras, Vale, Itaú ou Magalu." };
+          if (what === "show") return this.set(kind), { say: `Pronto, ${KINDS[kind].the.replace(/^./, (c) => c.toLowerCase())} fica na tela inicial.` };
+          const got = await this.read(kind).catch(() => null);
+          if (!got) return null;
+          return { say: `${this.line(kind, got)} Fonte: ${got.source}.`, buttons: this.kind === kind ? [] : [{ label: "Pôr na tela inicial", wish: { type: "quote", do: "show", kind } }] };
+        }
+      };
+      function kindOf(flat) {
+        const name = flat.replace(/^(?:(?:a|o|as|os|um|uma|preco|valor|cotacao|acao|acoes|d[aeo]) )+/, "");
+        return ORDER.find((kind) => new RegExp(`^${KINDS[kind].say}$`).test(name)) ?? null;
+      }
+      module.exports = { Quotes, KINDS, ORDER, kindOf };
+    }
+  });
+
+  // ../src/main/homewords.js
+  var require_homewords = __commonJS({
+    "../src/main/homewords.js"(exports, module) {
+      "use strict";
+      var { kindOf } = require_quotes();
+      var { pricedName } = require_world();
+      var PUT = "(?:colo(?:ca|car|que)|poe|por|ponha|bot(?:a|ar|e)|adicion(?:a|ar|e)|fix(?:a|ar|e)|prend(?:e|er)|deix(?:a|ar|e)|quero|mostr(?:a|ar|e))";
+      var DROP = "(?:tir(?:a|ar|e)|remov(?:e|er|a)|apag(?:a|ar|ue))";
+      var HOME = "(?:tela (?:inicial|de inicio|principal)|home|(?:meus |lista de |lista dos )?(?:programas )?favoritos|(?:barra|fileira) de programas)";
+      var WRITE = /^(?:(?:abre|abrir|abra|liga|ligar|entra|entrar|inicia|ativa|quero)(?: (?:no|o|a|em|na|meu|minha))* )?(?:modo (?:de )?(?:escrever|escrita|maquina de escrever)|(?:folha|pagina|tela) (?:de|para|pra) escrever|folha em branco)$|^(?:(?:eu )?(?:quero|queria|vou|preciso)|bora|vamos) escrever(?: (?:um|uma|meu|minha|o|a) (?:texto|redacao|carta|artigo|historia|roteiro|trabalho))?$|^(?:abre|mostra|abrir)(?: (?:o|a|meu|minha|que))* (?:texto|folha)(?: que eu (?:estava|tava) escrevendo)?$/;
+      var PLACE = new RegExp(`^${PUT} (?<name>.{2,50}?) (?:n[ao]s?|para (?:a|o|os)|pra|pro|pros|em|como)(?: minha| meus)? ${HOME}$`);
+      var TAKE = new RegExp(`^${DROP} (?<name>.{2,50}?) d[aeo]s?(?: minha| meus)? ${HOME}$`);
+      var PRICE = /^(?:(?:e |me (?:diz|fala) |sabe )?(?:quanto|como|a quanto|qual)(?: (?:que|e|esta|ta|custa|vale|anda|foi))* |(?:o )?(?:preco|valor|cotacao) d[eoa]s? |(?=(?:bitcoin|btc)\b))(?<name>.{3,40}?)(?: (?:hoje|agora|ta|esta|em reais))*$/;
+      var ARTICLE = /^(?:(?:o|a|os|as|meu|minha) )?(?:(?:programa|aplicativo|app|icone|atalho)(?: d[aeo])? )?/;
+      function understandHome(flat) {
+        if (flat.length > 100) return null;
+        if (WRITE.test(flat)) return { type: "write" };
+        const put = flat.match(PLACE)?.groups.name;
+        if (put) {
+          const kind2 = kindOf(put);
+          return kind2 ? { type: "quote", do: "show", kind: kind2 } : { type: "dock", do: "add", name: put.replace(ARTICLE, "") };
+        }
+        const take = flat.match(TAKE)?.groups.name;
+        if (take) return kindOf(take) || /^(?:a |o )?(?:cotacao|preco|valor|moeda|acao|grafico)$/.test(take) ? { type: "quote", do: "hide" } : { type: "dock", do: "remove", name: take.replace(ARTICLE, "") };
+        const priced = flat.match(PRICE)?.groups.name;
+        const kind = priced && kindOf(priced);
+        if (kind && !["USD", "EUR"].includes(kind) && (kind === "BTC" || /^quanto (?:esta|ta)\b/.test(flat) && kind !== "VALE3" || /\bac(?:ao|oes)\b/.test(priced) || /\d$/.test(priced))) return { type: "quote", do: "ask", kind };
+        const loose = pricedName(flat);
+        const other = loose && kindOf(loose);
+        if (other === "BTC" || ["PETR4", "ITUB4", "MGLU3"].includes(other) && /\b(?:quantos?|quando)\b/.test(flat)) return { type: "quote", do: "ask", kind: other };
+        return null;
+      }
+      module.exports = { understandHome };
+    }
+  });
+
+  // ../src/main/aloudwords.js
+  var require_aloudwords = __commonJS({
+    "../src/main/aloudwords.js"(exports, module) {
+      "use strict";
+      var TAIL = "(?: (?:por favor|otto|ai|aqui|agora|pra mim|para mim|pra eu ouvir|em voz alta|em portugues))*";
+      var HEAD = "(?:otto )?(?:(?:pode|consegue|voce pode|quero que voce|preciso que voce|me) )*(?:le|leia|ler)(?: (?:pra|para) mim)?(?: em voz alta)?";
+      var whole = (shape) => new RegExp(`^(?:${shape})${TAIL}$`);
+      var RULES = [
+        [whole("(?:otto )?(?:para|pare|parar|chega|pausa|pause)(?: de)? (?:ler|leitura|a leitura)"), { do: "stop" }],
+        [whole("(?:otto )?(?:continua|continue|volta|volte|segue)(?: a)? (?:lendo|ler|leitura)(?: de onde (?:parou|voce parou))?"), { do: "resume", loose: true }],
+        [whole("(?:otto )?(?:le|leia|ler|fala|lendo) mais (?:devagar|lento|lentamente|calmo)"), { do: "speed", by: -1 }],
+        [whole("(?:otto )?(?:le|leia|ler|lendo) mais (?:rapido|depressa|ligeiro)"), { do: "speed", by: 1 }],
+        [whole("(?:otto )?(?:le|leia) (?:n[oa] (?:velocidade|ritmo) normal|normal)"), { do: "speed", by: 0 }],
+        [whole(`${HEAD} (?:o que (?:eu )?(?:copiei|ta copiado|esta copiado)|o texto (?:copiado|que (?:eu )?copiei))`), { do: "read", from: "copied" }],
+        [whole(`${HEAD} (?:o que (?:eu )?(?:selecionei|marquei|grifei|ta selecionado|esta selecionado)|o (?:texto|trecho|que ta) (?:selecionado|marcado|que (?:eu )?(?:selecionei|marquei)))`), { do: "read", from: "selected" }],
+        [whole(`${HEAD} (?:a|essa|esta) tela (?:inteira|toda)|${HEAD} tudo (?:que (?:ta|esta) )?(?:escrito )?na tela|${HEAD} tudo que (?:ta|esta) escrito na tela`), { do: "read", from: "screen", whole: true }],
+        [whole(`${HEAD} (?:(?:a|essa|esta) tela|(?:o que|oq) (?:ta|esta|tem) (?:escrito )?(?:n[ao] (?:minha )?(?:tela|imagem|foto|print|jogo)|aqui|ai|escrito)|(?:o texto )?(?:d?essa|d?esta|d?a) (?:imagem|foto|legenda))`), { do: "read", from: "screen" }],
+        [whole(`${HEAD} (?:isso|isto|esse texto|este texto|o texto|esse trecho|essa parte|esse paragrafo|(?:essa|a) (?:pagina|noticia)|(?:esse|o) (?:artigo|e[ -]?mail)|essa conversa|isso tudo|tudo isso)|(?:otto )?(?:pode |me )?(?:le|leia|ler) (?:pra|para) mim|(?:otto )?(?:pode )?(?:le|leia|ler) em voz alta`), { do: "read", from: "this" }]
+      ];
+      function understandAloud(flat, { half = false } = {}) {
+        if (flat.length > 100) return null;
+        if (half && /^(?:otto )?(?:continua|continue|volta|segue)$/.test(flat)) return { type: "aloud", do: "resume" };
+        for (const [shape, { loose, ...wish }] of RULES) if (shape.test(flat)) return loose && !half ? null : { type: "aloud", ...wish };
+        return null;
+      }
+      module.exports = { understandAloud };
     }
   });
 
@@ -10129,7 +10841,7 @@ $p = Get-Process -Name 'Abre ai' -ErrorAction SilentlyContinue | Where-Object { 
         const day = when && DAYS[when];
         const whole = ` ${phrase}`.replace(DAY, "").trim();
         const text = whole.replace(SHOW, "");
-        if (named) {
+        if (named || /\bminha ultima partida$/.test(whole)) {
           for (const [what, rule] of MINE) if (rule.test(whole) || rule.test(text)) return { type: "cs-mine", do: what, ...day !== void 0 && { day } };
         }
         for (const [what, list] of named ? RULES.named : RULES.bare)
@@ -10978,7 +11690,7 @@ ${said.otto}` : said.otto, at, by };
           const [then, now] = [new Date(at), new Date(this.talks.now())];
           const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 864e5);
           const say = (options) => then.toLocaleDateString("pt-BR", options).replace(".", "");
-          if (days < 2) return { group: days < 1 ? "Hoje" : "Ontem", when: then.toLocaleTimeString("pt-BR", { hour: "numeric", minute: "2-digit" }) };
+          if (days < 2) return { group: days < 1 ? "Hoje" : "Ontem", when: then.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) };
           if (days <= now.getDay()) return { group: "Esta semana", when: say({ weekday: "short" }) };
           const month = say({ month: "long", ...then.getFullYear() !== now.getFullYear() && { year: "numeric" } });
           return { group: month[0].toUpperCase() + month.slice(1), when: `${then.getDate()} ${say({ month: "short" })}` };
@@ -10999,17 +11711,17 @@ ${said.otto}` : said.otto, at, by };
     "../src/renderer/creatures/table.js"(exports, module) {
       "use strict";
       var CREATURES = {
-        snake: { name: "Cobra", a: "uma cobra", walks: ["floor", "left", "right", "top"], reach: [110, 200], speed: 60, run: 230 },
-        lizard: { name: "Lagarto", a: "um lagarto", walks: ["floor", "left", "right", "top"], reach: [50, 110], speed: 130, run: 330, burst: { go: [0.35, 1.1], stop: [0.5, 1.8] } },
-        sheep: { name: "Ovelha", a: "uma ovelha", walks: ["floor"], speed: 55, run: 210 },
-        cat: { name: "Gato", a: "um gato", walks: ["floor"], speed: 62, run: 300 },
-        dog: { name: "Cachorro", a: "um cachorro", walks: ["floor"], speed: 95, run: 320 },
-        capybara: { name: "Capivara", a: "uma capivara", walks: ["floor"], speed: 38, run: 190 },
-        frog: { name: "Sapo", a: "um sapo", walks: ["floor"], speed: 100, run: 420, burst: { go: [0.55, 0.7], stop: [0.5, 2.6] } },
-        penguin: { name: "Pinguim", a: "um pinguim", walks: ["floor"], speed: 42, run: 300, burst: { go: [3, 6], stop: [1, 2.6] } },
-        turtle: { name: "Tartaruga", a: "uma tartaruga", walks: ["floor"], speed: 18, run: 160, burst: { go: [4, 9], stop: [1.4, 4] } },
-        octopus: { name: "Polvo", a: "um polvo", walks: ["floor", "left", "right", "top"], reach: [76, 76], speed: 42, run: 300 },
-        crab: { name: "Caranguejo", a: "um caranguejo", walks: ["floor"], speed: 150, run: 420, burst: { go: [0.25, 1], stop: [0.6, 2.4] } }
+        snake: { name: "Cobra", a: "uma cobra", walks: ["floor", "left", "right", "top"], reach: [110, 200], speed: 60, run: 230, voice: [0.92, 0.9] },
+        lizard: { name: "Lagarto", a: "um lagarto", walks: ["floor", "left", "right", "top"], reach: [50, 110], speed: 130, run: 330, burst: { go: [0.35, 1.1], stop: [0.5, 1.8] }, voice: [1.12, 1.12] },
+        sheep: { name: "Ovelha", a: "uma ovelha", walks: ["floor"], speed: 55, run: 210, voice: [1.18, 0.95] },
+        cat: { name: "Gato", a: "um gato", walks: ["floor"], speed: 62, run: 300, voice: [1.22, 1.02] },
+        dog: { name: "Cachorro", a: "um cachorro", walks: ["floor"], speed: 95, run: 320, voice: [1.07, 1.12] },
+        capybara: { name: "Capivara", a: "uma capivara", walks: ["floor"], speed: 38, run: 190, voice: [0.85, 0.86] },
+        frog: { name: "Sapo", a: "um sapo", walks: ["floor"], speed: 100, run: 420, burst: { go: [0.55, 0.7], stop: [0.5, 2.6] }, voice: [0.79, 0.95] },
+        penguin: { name: "Pinguim", a: "um pinguim", walks: ["floor"], speed: 42, run: 300, burst: { go: [3, 6], stop: [1, 2.6] }, voice: [1.27, 1.08] },
+        turtle: { name: "Tartaruga", a: "uma tartaruga", walks: ["floor"], speed: 18, run: 160, burst: { go: [4, 9], stop: [1.4, 4] }, voice: [0.82, 0.78] },
+        octopus: { name: "Polvo", a: "um polvo", walks: ["floor", "left", "right", "top"], reach: [76, 76], speed: 42, run: 300, voice: [0.95, 1.08] },
+        crab: { name: "Caranguejo", a: "um caranguejo", walks: ["floor"], speed: 150, run: 420, burst: { go: [0.25, 1], stop: [0.6, 2.4] }, voice: [1.33, 1.2] }
       };
       if (typeof module !== "undefined") module.exports = CREATURES;
     }
@@ -11099,10 +11811,20 @@ ${said.otto}` : said.otto, at, by };
       var { understandMeeting } = require_meetingwords();
       var { understandWear } = require_wearwords();
       var { understandCare } = require_carewords();
+      var { understandCode } = require_codewords();
       var { understandGame } = require_gamewords();
       var { understandPrint } = require_printwords();
       var { understandAgenda } = require_calendarwords();
-      var { understandFootball } = require_footballwords();
+      var { understandFootball, TEAMS } = require_footballwords();
+      var { understandUfc } = require_ufcwords();
+      var { understandLeisure } = require_leisurewords();
+      var { understandShows, guessShows } = require_showswords();
+      var { spell } = require_shorthand();
+      var { follow } = require_followwords();
+      var { mendHeard, nearestName, OPENING, CLOSING, PLAYS } = require_earwords();
+      var { understandLater, understandClose } = require_closewords();
+      var { understandHome } = require_homewords();
+      var { understandAloud } = require_aloudwords();
       var { understandCs } = require_cswords();
       var { understandTalks, talkNamed } = require_talks();
       var CREATURES = require_table();
@@ -11513,6 +12235,7 @@ ${said.otto}` : said.otto, at, by };
         [
           closed(
             `${CLIMB} (?:la )?${TOWARD}(?:teto|topo|parte de cima)${PART}`,
+            `volt(?:a|e|ar) (?:la )?(?:pro|para o) (?:teto|topo)${PART}`,
             `(?:sob[ea]|suba|subir|vai|va|ir) (?:la )?(?:em|pra|para) cima${PART}`,
             "fi(?:ca|que|car) (?:de cabeca (?:pra|para) baixo|de ponta[- ]cabeca|pendurad[oa])"
           ),
@@ -11681,6 +12404,9 @@ ${said.otto}` : said.otto, at, by };
         [closed("minimiz(?:a|e|ar) (?:tudo|(?:todas )?(?:as )?janelas)|mostr(?:a|e|ar) a area de trabalho"), () => ({ type: "show-desktop" })],
         [closed(`(?:deslig(?:a|ue|ar|o)|(?<restart>reinici(?:a|e|ar|o)))(?: (?:o|a|meu|esse|este))* ${PC}`), ({ flat }) => ({ type: "power", action: flat("restart") ? "restart" : "off" })],
         // --- notas e lista de compras ---
+        // "anota nas tarefas ligar pro dentista", "anota ligar pro dentista nas tarefas"
+        [free(`${ADD}(?: ai)? nas (?:minhas )?(?<list>tarefas|compras) (?!d[aeo]s? )(?<text>\\D.+)`), ({ flat, said }) => ({ type: "note-add", text: said("text"), list: flat("list") })],
+        [free(`${ADD}(?: ai)? (?<text>\\D.+?) nas (?:minhas )?tarefas${FILLER}`), ({ said }) => ({ type: "note-add", text: said("text"), list: "tarefas" })],
         [free(`${ADD}(?: ai)? n[ao] (?:minha )?${LIST} (?<text>.+)`), ({ text, said }) => ({ type: "note-add", text: said("text"), list: listOf(text) })],
         [free(`${ADD}(?: ai)? (?<text>.+?) (?:na|a|as) (?:(?:minha|nossa) )?${LIST}${FILLER}`), ({ text, said }) => ({ type: "note-add", text: said("text"), list: listOf(text) })],
         [
@@ -12081,7 +12807,7 @@ ${said.otto}` : said.otto, at, by };
       ];
       var MAKE = "(?:cri(?:a|e|ar)|colo(?:ca|que|car)|bot(?:a|e|ar)|marc(?:a|ar)|lig(?:a|ue|ar)|ativ(?:a|e|ar)|inici(?:a|e|ar)|program(?:a|e|ar)|faz)";
       var HALF = [
-        [closed(`(?:me (?:lembr|avis)(?:a|e|ar|o)|(?:${MAKE} (?:um )?)?lembrete)(?: (?:de|que) [a-z]+(?:ar|er|ir|or)(?: .{1,80})?)?`), "when", "Que horas eu te lembro?"],
+        [closed(`(?:me (?:lembr|avis)(?:a|e|ar|o)|(?:${MAKE} (?:um )?)?lembrete)(?: (?:hoje|(?:depois de )?amanha|(?:n[ao] |ess[ae] )?(?:segunda|terca|quarta|quinta|sexta|sabado|domingo)(?: feira|-feira)?))?(?: (?:de|que) [a-z]+(?:ar|er|ir|or)(?: .{1,80})?)?`), "when", "Que horas eu te lembro?"],
         [closed(`me acord(?:a|e|ar)(?: amanha)?|(?:${MAKE} )?(?:(?:um|o) )?(?:novo )?(?:alarme|despertador)`), "when", "Que horas?"],
         [closed(`(?:${MAKE} )?(?:(?:um|o) )?(?:timer|taimer|temporizador|cronometro)`), "how-long", "De quanto tempo?"],
         [closed(`anot(?:a|e|ar)|tom(?:a|e|ar) nota|(?:${MAKE}|escrev(?:e|er)) (?:uma )?(?:nova )?(?:nota|anotacao)`), "text", "O que eu anoto?"],
@@ -12286,12 +13012,53 @@ ${said.otto}` : said.otto, at, by };
         const page = link ? flatten(clean(text.replace(link, " "))).replace(/\s+/g, " ").trim().replace(/^otto /, "") : flat;
         return understandMeeting(bare, noting) ?? understandCaption(bare) ?? understandDaily(bare) ?? understandHandy(bare, text) ?? understandMore(bare, text) ?? understandLamp(bare) ?? understandResume(bare) ?? understandWear(bare) ?? understandPage(page.replace(/\br\$ ?/g, "r "), link) ?? understandSound(bare, known);
       }
+      var VERBATIM = /* @__PURE__ */ new Set(["message", "note-add", "memory-add", "timer", "find-file", "web-search", "send-phone", "text-work", "reply", "ai", "answer", "code"]);
       function understand(said, options = {}) {
+        if (!options.tools || !(options.voice || options.heard)) return understandRight(said, options);
+        const text = String(said);
+        const mended = mendHeard(text);
+        const right = mended && understandRight(mended, options) || understandRight(text, options);
+        return !right || /^(?:find-file|ask|web-search)$/.test(right.type) ? soundedName(spare(mended ?? text), options, right) ?? right : right;
+      }
+      function soundedName(flat, options, found) {
+        const names = (options.apps ?? []).filter(({ name }) => !NOT_A_PROGRAM.test(words(name))).map(({ name }) => core(words(name)));
+        const near = (name, list, most) => nearestName(name, list, { sound, distance }, most);
+        const [shut, open2, team] = [CLOSING, OPENING, PLAYS].map((shape) => flat.match(shape)?.groups.name);
+        const say = shut ? [near(shut, names, 2), "fecha o"] : open2 ? [near(open2, names, found ? 1 : 2), "abre o"] : team ? [near(team, Object.keys(TEAMS), 2), "quando joga o"] : [];
+        return say[0] ? understandRight(`${say[1]} ${say[0]}`, options) : null;
+      }
+      function understandRight(said, options) {
+        const wish = understandWhole(said, options);
+        if (wish || !options.tools || String(said).length > 80) return wish;
+        const flat = spare(spell(said) ?? said);
+        const shut = understandClose(flat);
+        const app = shut && findApp(shut.name, options.apps ?? []);
+        if (app && !app.weak) return { ...shut, app: app.name };
+        return options.last ? follow(flat, options.last, (phrase) => understand(phrase, { ...options, last: null }), options.now) : null;
+      }
+      function understandWhole(said, options) {
+        const long = spell(said);
+        if (!long) return understandSpelled(said, options);
+        const wish = understandSpelled(long, options);
+        if (wish && !VERBATIM.has(wish.type)) return wish;
+        const own = understandSpelled(said, options);
+        return own && (!wish || own.type === wish.type) ? own : wish;
+      }
+      function understandSpelled(said, options) {
+        const wish = understandAll(said, options);
+        if (!options.tools || wish && !wish.unsure && !GIVES.has(wish.type) && !(wish.type === "page-watch" && wish.do === "stop")) return wish;
+        const show = guessShows(plain(clean(said)));
+        return show ? { ...show, other: wish ?? null } : wish;
+      }
+      var GIVES = /* @__PURE__ */ new Set(["memory-add", "note-add"]);
+      function understandAll(said, options) {
         const text = said.normalize("NFC");
         const message = options.voice || dictates(text) ? null : pasted(text);
         if (message) return message;
         const festa = options.tools && /\bmodo festa\W*$/i.test(text) && !options.routines?.some(({ name }) => /festa/i.test(name ?? "")) && understandLamp(spare(text));
         if (festa) return festa;
+        const code = options.tools && understandCode(text);
+        if (code) return code;
         const routine = options.routines && understandRoutine(text, { routines: options.routines, known: (phrase) => options.tools && understandLamp(spare(phrase)) || understandRest(phrase, options) });
         if (routine) return routine;
         const debt = understandOwed(text, options.owing ?? {});
@@ -12301,6 +13068,16 @@ ${said.otto}` : said.otto, at, by };
         if (lamp) return lamp;
         const afar = !options.tools && understandAfar(spare(text), text, true);
         if (afar) return afar;
+        const later = flat && understandLater(spare(text), options.now);
+        if (later) return later;
+        const home = flat && understandHome(spare(text));
+        if (home) return home.do === "ask" ? { ...home, search: { ...search(squeeze(clean(text).replace(/\?+$/, ""))), live: "money" } } : home;
+        const fight = flat && options.tools && understandUfc(spare(text));
+        if (fight) return fight;
+        const leisure = flat && options.tools && (understandLeisure(spare(text)) ?? understandShows(plain(clean(text))));
+        if (leisure) return leisure;
+        const heard = flat && options.aloud && !options.reading && !(options.chats?.front && READ_IT.test(spare(text))) && understandAloud(spare(text), { half: options.aloud === "half" });
+        if (heard) return heard;
         const own = flat && (understandNew(flat, text, options) ?? understandCare(flat) ?? understandGame(flat) ?? understandAgenda(flat) ?? understandCopies(flat) ?? understandBusy(flat) ?? (options.reading ? null : understandText(flat)));
         if (own) return own;
         const print = flat && !options.reading && understandPrint(flat, text);
@@ -12412,6 +13189,131 @@ ${said.otto}` : said.otto, at, by };
         return agrees(text, title) || (SEEMS.test(said) ? "unclear" : null);
       }
       module.exports = { understand, answer, confirms, agrees, replyTo, withoutAi, findApp, sound, distance };
+    }
+  });
+
+  // ../src/main/nearly.js
+  var require_nearly = __commonJS({
+    "../src/main/nearly.js"(exports, module) {
+      "use strict";
+      var { understand, sound, distance } = require_requests();
+      var KNOWN = [
+        "que horas são",
+        "que dia é hoje",
+        "resumo do dia",
+        "resumo da semana",
+        "vai chover hoje",
+        "vai chover amanhã",
+        "quais as notícias",
+        "me conta as novidades",
+        "quanto tá o dólar",
+        "quanto tá o euro",
+        "quanto tá o bitcoin",
+        "próximos aniversários",
+        "o que eu janto hoje",
+        "modo foco",
+        "modo jogo",
+        "modo escrever",
+        "modo ditado",
+        "cancela o timer",
+        "me lembra de beber água",
+        "aumenta o volume",
+        "abaixa o volume",
+        "aumenta o brilho",
+        "abaixa o brilho",
+        "pausa a música",
+        "próxima música",
+        "que música é essa",
+        "mostra a letra da música",
+        "passa pro fone",
+        "passa pra caixa de som",
+        "acende a luz",
+        "apaga a luz",
+        "acende a luz do quarto",
+        "apaga a luz do quarto",
+        "arruma meus downloads",
+        "continua de onde eu parei",
+        "abre o último print",
+        "abre o PDF que eu baixei",
+        "o que você sabe de mim",
+        "mostra minhas conversas",
+        "anota essa chamada",
+        "me pergunta sobre a aula",
+        "o que eu marquei",
+        "o que tem na lista de compras",
+        "lê as minhas mensagens",
+        "lê minhas mensagens enquanto eu jogo",
+        "liga as notificações",
+        "desliga as notificações",
+        "isso é golpe",
+        "lê isso pra mim",
+        "traduz isso",
+        "traduz essa tela",
+        "copia o que está escrito aqui",
+        "quanto gastei hoje",
+        "quanto gastei esse mês",
+        "quanto tenho na conta",
+        "o que falta pagar",
+        "quem me deve",
+        "anota essa nota",
+        "minhas séries",
+        "tem episódio novo",
+        "tem jogo hoje",
+        "tem jogo grátis",
+        "jogos de hoje",
+        "card do UFC",
+        "quando é o próximo UFC",
+        "salva essa jogada",
+        "como foi minha última partida",
+        "como estou evoluindo no CS",
+        "liga a legenda",
+        "desliga a legenda",
+        "escreve em inglês",
+        "por que o PC está lento",
+        "como está a bateria do mouse",
+        "abre o WhatsApp",
+        "abre o YouTube",
+        "abre a Netflix",
+        "muda de cor",
+        "volta pro topo",
+        "se atualiza",
+        "conta uma piada"
+      ];
+      var SURE = 0.19;
+      var MAYBE = 0.34;
+      var plain = (text) => text.normalize("NFD").replace(new RegExp("\\p{M}", "gu"), "").toLowerCase().replace(/\bpara\b/g, "pra").replace(/\besta\b/g, "ta");
+      var heard = (text) => sound(plain(text));
+      var LIST = KNOWN.map((phrase) => ({ phrase, key: heard(phrase) }));
+      function another(text, phrase) {
+        const [said, meant] = [text, phrase].map((one) => plain(one).match(/[a-z0-9]+/g) ?? []);
+        return said.length === meant.length && said.some((word, i) => {
+          const [a, b] = [sound(word), sound(meant[i])];
+          return Math.max(a.length, b.length) > 2 && distance(a, b) / Math.max(a.length, b.length) >= 0.5;
+        });
+      }
+      function nearest(text) {
+        if (text.length > 60) return null;
+        const said = heard(text);
+        if (said.length < 5) return null;
+        let best = null;
+        let next = Infinity;
+        for (const { phrase, key } of LIST) {
+          const far = distance(said, key) / Math.max(said.length, key.length);
+          if (!best || far < best.far) {
+            next = best?.far ?? Infinity;
+            best = { phrase, far };
+          } else if (far < next) next = far;
+        }
+        if (best.far > MAYBE || next - best.far < 0.08 || another(text, best.phrase)) return null;
+        return { phrase: best.phrase, sure: best.far <= SURE };
+      }
+      function nearly(text, options) {
+        const found = nearest(text);
+        const wish = found && understand(found.phrase, options);
+        if (!wish || wish.type === "ask") return null;
+        return found.sure ? wish : { type: "heard-maybe", phrase: found.phrase, wish };
+      }
+      module.exports = { nearly, nearest, KNOWN };
     }
   });
 
@@ -12687,6 +13589,7 @@ ${said.otto}` : said.otto, at, by };
       "use strict";
       var { findLink } = require_calendar();
       var { understand, answer, confirms, withoutAi } = require_requests();
+      var { nearly, nearest } = require_nearly();
       var { aboutMoney } = require_moneytalk();
       var { looksLikeKey } = require_key();
       var { plain } = require_parser();
@@ -12715,8 +13618,8 @@ ${said.otto}` : said.otto, at, by };
         return confirms(text) ?? (short && said.some((word) => YES.test(word)) || wish?.action === "prefer" && !wish.first && wish.id.includes(id) || null);
       }
       var Brain = class _Brain {
-        constructor({ skills, assistant, apps, picture = async () => null, now = Date.now }) {
-          Object.assign(this, { skills, assistant, apps, picture, now });
+        constructor({ skills, assistant, apps, picture = async () => null, given = null, now = Date.now }) {
+          Object.assign(this, { skills, assistant, apps, picture, given, now });
           this.pending = null;
           this.late = null;
           this.offers = /* @__PURE__ */ new Map();
@@ -12762,7 +13665,9 @@ ${said.otto}` : said.otto, at, by };
           if (this.spending && !called) {
             if (this.answers(asked, text)) return false;
           } else if (asked && (called && !others && !closed || this.answers(asked, text))) return true;
-          const known = Boolean(understand(text, this.context()));
+          const wish = understand(text, { ...this.context(), heard: true });
+          const known = Boolean(wish && !(wish.type === "shows" && wish.loose && !wish.other));
+          if (!known && called && nearest(text)) return true;
           return known || !(asked && waiting && (others || closed && noisy)) && (_Brain.isQuestion(text) || ASKING.test(plain(text)));
         }
         // Dá para entender isto como resposta ao que ele perguntou?
@@ -12777,7 +13682,7 @@ ${said.otto}` : said.otto, at, by };
         context() {
           const habits = this.skills.habits?.() ?? {};
           const passed = (this.skills.messages?.cards ?? 0) !== this.cardsThen;
-          return { now: this.now(), apps: this.apps.items, creature: this.skills.creature?.kind ?? null, ...habits, fresh: habits.fresh && { ...habits.fresh, just: this.just && !passed, passed } };
+          return { now: this.now(), apps: this.apps.items, creature: this.skills.creature?.kind ?? null, last: this.last ?? null, ...habits, fresh: habits.fresh && { ...habits.fresh, just: this.just && !passed, passed } };
         }
         /** refused false: ninguém respondeu, em vez de dizer não. Aí só a pergunta de gastar perde a validade. */
         forget({ refused = true } = {}) {
@@ -12899,7 +13804,7 @@ ${said.otto}` : said.otto, at, by };
           return wish?.type === "money-fix" && wish.do === "undo";
         }
         async answer(text, onText, { spoken = false, paid = null, wait = () => {
-        }, doubtful = false, pasted } = {}) {
+        }, doubtful = false, pasted, file = null } = {}) {
           let wanted = String(text).trim().slice(0, 8e3);
           if (looksLikeKey(wanted)) return { ok: false, code: "key-in-chat", message: "Isso é uma chave. Ela vai nos ajustes, não na conversa." };
           if (this.skills.agenda && findLink(wanted)) return this.skills.agenda.connect(wanted).then((done) => this.show(done), (err) => ({ ok: false, message: err.message }));
@@ -12926,21 +13831,34 @@ ${said.otto}` : said.otto, at, by };
             }
             if (yes) [wanted, paid] = [asked.wanted, asked.paid.id];
           }
-          if (paid && asked?.paid) heard = { doubtful: asked.doubtful, pasted: asked.pasted };
+          if (paid && asked?.paid) [heard, file] = [{ doubtful: asked.doubtful, pasted: asked.pasted }, asked.file ?? null];
           const { wish } = paid && asked?.wanted === wanted && asked || {};
           let doubt = null;
           try {
-            const result = paid ? await this.redo(wish ?? understand(wanted, this.context()), { paid, ...more }) : await this.local(wanted, asked, spoken, more);
+            const result = file ? null : paid ? await this.redo(wish ?? understand(wanted, this.context()), { paid, ...more }) : await this.local(wanted, asked, spoken, more);
             if (result?.besides) return await this.goOn(result, onText, { spoken, wait, ...heard });
             if (result && !result.unsure) return this.show(result, { spoken });
             doubt = result;
           } catch (err) {
             if (err.code === "aborted" || !more.still()) return { ok: false, code: "aborted", message: "Resposta interrompida.", ...spending(err) };
-            return err.code === "free-ended" ? this.stopped(err, { wanted, spoken, ...heard }) : { ok: false, message: err.message, ...spending(err) };
+            return err.code === "free-ended" ? this.stopped(err, { wanted, spoken, file, ...heard }) : { ok: false, message: err.message, ...spending(err) };
           }
           if (!more.still()) return { ok: false, code: "aborted", message: "Resposta interrompida." };
-          const strays = paid || _Brain.isQuestion(wanted) || asked?.half?.money && ASKING.test(plain(wanted)) && !/\d/.test(wanted);
+          const strays = paid || file || _Brain.isQuestion(wanted) || asked?.half?.money && ASKING.test(plain(wanted)) && !/\d/.test(wanted);
           const question = asked?.half?.before && !asked.half.options && !strays ? `${asked.half.before} ${wanted}` : wanted;
+          file ??= !paid && this.given?.meant(question) || null;
+          let about = null;
+          try {
+            about = file && await this.given.about(file, question);
+          } catch (err) {
+            return { ok: false, message: err.message };
+          }
+          const block = about && `[O arquivo “${about.name}”, que eu te dei.${about.whole ? "" : " Ele é comprido: aqui estão só partes dele. Se a resposta não estiver nelas, diga isso."}]
+${about.text}`;
+          const sent = about ? `${question}
+
+${block}` : question;
+          if (about) heard = { ...heard, pasted: [...heard.pasted ?? [], block] };
           let whole = "";
           const hear = (delta) => {
             whole += delta;
@@ -12949,12 +13867,12 @@ ${said.otto}` : said.otto, at, by };
           this.skills.shown = null;
           this.skills.memory?.take();
           try {
-            const note = await this.skills.myapps?.hint();
-            const reply = await this.assistant.ask(question, hear, { spoken, paid, ...heard, ...note && { note } });
+            const note = about ? "" : await this.skills.myapps?.hint();
+            const reply = await this.assistant.ask(sent, hear, { spoken, paid, ...heard, ...note && { note } });
             if (reply.empty) return { ok: false, ...spending(reply), ...await this.keptNow(), message: reply.truncated ? "A resposta foi cortada antes de começar. Tente um pedido menor." : "A resposta veio vazia. Tente perguntar de outro jeito." };
             const own = this.skills.shown?.confirm || this.skills.shown?.own;
             const { say, title, text: under, quiet, ...card } = this.skills.shown ? this.show(this.skills.shown, { byAi: true }) : { ok: true };
-            return { ...card, ...own && { title: title || say, text: under }, whole, ...reply, ...await this.keptNow(), ...this.prepared() };
+            return { ...card, ...own && { title: title || say, text: under }, whole, ...about && !about.whole && { partly: true }, ...reply, ...await this.keptNow(), ...this.prepared() };
           } catch (err) {
             if (["no-key", "offline", "locked", "free-ended"].includes(err.code)) {
               doubt ??= aboutMoney(wanted) ? { say: "Não entendi, então não anotei. Diga assim: gastei 45 com celular." } : null;
@@ -12962,7 +13880,7 @@ ${said.otto}` : said.otto, at, by };
             }
             const card = { ...await this.keptNow(), ...err.code !== "aborted" && this.prepared() };
             if (card.hand && err.code === "free-ended") return { ok: true, whole, say: err.message.replace(/ *Uso [^?]*\?$/, ""), ...card, ...spending(err) };
-            return { ...this.stopped(err, { wanted: question, spoken, ...heard }), whole, ...card };
+            return { ...this.stopped(err, { wanted: question, spoken, ...file ? { file, doubtful, pasted } : heard }), whole, ...card };
           } finally {
             this.skills.shown = null;
           }
@@ -12986,9 +13904,9 @@ ${said.otto}` : said.otto, at, by };
           return { kept: { say, buttons } };
         }
         // A resposta não saiu. Se faltou deixar usar a paga, a pergunta fica guardada, com o pedido que ela interrompeu.
-        stopped(err, { wanted, spoken, doubtful, pasted }) {
+        stopped(err, { wanted, spoken, doubtful, pasted, file = null }) {
           if (err.code === "free-ended") {
-            this[this.asked(spoken) ? "late" : "pending"] = this.hold({ paid: err.paid, wanted, wish: err.wish, spoken, doubtful, pasted }, spoken);
+            this[this.asked(spoken) ? "late" : "pending"] = this.hold({ paid: err.paid, wanted, wish: err.wish, spoken, doubtful, pasted, file }, spoken);
           }
           return { ok: false, message: err.message, code: err.code, action: err.action, detail: err.detail, ...err.paid && { paid: err.paid, back: err.back ?? null }, ...spending(err) };
         }
@@ -13010,6 +13928,7 @@ ${said.otto}` : said.otto, at, by };
         }
         async local(text, asked, voice = false, more = {}) {
           const options = { ...this.context(), voice, pasted: Boolean(more.pasted?.length) };
+          this.last = null;
           if (asked?.city) {
             const other = understand(text, options);
             if (!_Brain.isQuestion(text.replace(/\?\s*$/, "")) && (!other || other.type === "weather-city")) return this.skills.run({ type: "weather-city", city: text }, more);
@@ -13048,11 +13967,15 @@ ${said.otto}` : said.otto, at, by };
             if (both) return both;
           }
           if (!wish && asked?.confirm && text.split(/\s+/).length <= 3 && !_Brain.isQuestion(text)) return { say: `Não entendi se é sim ou não. ${asked.question}`, question: asked.question, confirm: asked.confirm };
+          const close = voice && !asked && (!wish || wish.type === "find-file" && wish.unsure) && nearly(text, options);
+          if (close?.type === "heard-maybe") return { say: `Você disse “${close.phrase}”?`, confirm: close.wish };
+          if (close) wish = close;
           if (OPEN.test(text) && (wish ? wish.lost && wish.type === "ask-file" : !asked?.half || asked.half.apps)) {
             const named = await this.skills.opening?.tryName(text, voice) ?? null;
             if (named || !wish) return named;
           }
           const result = wish && await this.skills.run(wish, more);
+          if (result && !result.half && !result.confirm && !result.unsure) this.last = { wish, at: this.now() };
           return result && wish.besides ? { ...result, besides: wish.besides } : result;
         }
       };
@@ -13282,6 +14205,7 @@ ${said.otto}` : said.otto, at, by };
   var require_skills = __commonJS({
     "../src/main/skills.js"(exports, module) {
       "use strict";
+      var { whatsNew } = require_whatsnew();
       var { week } = require_week();
       var { clock: shortClock } = require_busy();
       var { parseTimer, plain } = require_parser();
@@ -13365,9 +14289,16 @@ ${said.otto}` : said.otto, at, by };
         constructor({ bridge, timers, notes, apps, pc, focus, water, lyrics, creature = { kind: null }, coat = null, models, wallet = null, memory = null, talks = null, reader = null, weather, world = null, light = null, away = null, owed = null, messages, toasts, access = null, updates = null, dictate = null, routines = null, brief = null, copies = null, texts = null, care = null, agenda = null, football = null, cs = null, listening = () => false, now = Date.now, random = Math.random }) {
           Object.assign(this, { bridge, timers, notes, apps, pc, focus, water, lyrics, creature, coat, models, wallet, memory, talks, reader, weather, world, light, away, owed, messages, toasts, access, updates, dictate, routines, brief, copies, texts, care, agenda, football, cs, listening, now, random });
           this.jokes = 0;
+          this.ufc = null;
+          this.shows = null;
+          this.dock = this.quotes = null;
+          this.freebies = null;
+          this.whisper = null;
+          this.petVoice = null;
+          this.aloud = null;
           this.aqua = null;
           this.game = this.clip = this.prints = null;
-          this.speakers = this.resume = this.pages = this.meeting = this.wardrobe = this.captions = this.sorter = this.quiz = this.caretaker = this.lamps = null;
+          this.speakers = this.resume = this.pages = this.meeting = this.wardrobe = this.captions = this.sorter = this.quiz = this.caretaker = this.lamps = this.code = null;
           this.spent = this.birthdays = this.growth = this.waker = null;
           this.english = this.seize = this.moments = this.night = this.englishReady = null;
           this.opening = null;
@@ -13409,6 +14340,7 @@ ${said.otto}` : said.otto, at, by };
             dictate: ({ english = false }, options) => this.dictate ? english && this.english?.plan({ ...options, go: () => this.englishReady?.() }) || (this.dictate({ english }), { say: "", title: english ? "Pode falar em português." : "Pode ditar.", quiet: true }) : { say: "Aqui eu não consigo escrever nos outros programas." },
             routine: (w, options) => this.routines?.plan(w, options) ?? null,
             brief: () => this.brief?.ask() ?? null,
+            whatsnew: ({ mine }) => whatsNew(this, { mine, news: () => this.run({ type: "news" }) }),
             week: ({ which }) => this.wallet ? week({ money: this.wallet.money, owed: this.owed }, { which }) : null,
             aqua: (w) => this.aqua?.plan(w) ?? { say: "Isso só funciona no computador." },
             "game-mode": (w) => this.game?.plan(w) ?? { say: "Isso só funciona no Windows." },
@@ -13421,6 +14353,7 @@ ${said.otto}` : said.otto, at, by };
             caption: (w, options) => this.captions?.plan(w, options) ?? { say: "Isso só funciona no Windows." },
             sort: (w, options) => this.sorter?.plan(w, options) ?? { say: "Isso só funciona no computador." },
             quiz: (w, options) => this.quiz?.plan(w, options) ?? { say: "Isso só funciona no computador." },
+            code: (w) => this.code?.plan(w) ?? { say: "Isso só funciona no computador." },
             stand: (w) => this.caretaker?.plan(w) ?? { say: "Isso só funciona no computador." },
             lamp: (w, options) => this.lamps?.plan(w, options) ?? { say: "Isso só funciona no computador." },
             "screen-text": (w, options) => this.seize?.plan(w, options) ?? { say: "Isso só funciona no computador." },
@@ -13443,11 +14376,27 @@ ${said.otto}` : said.otto, at, by };
               if (w.team && this.cs?.teams.on && this.cs.teams.knows(w.team)) return this.does["cs-team"](w);
               return await this.football?.plan(w) ?? (w.search ? this.search(w.search) : null);
             },
+            shows: async (w, options) => {
+              const done = await (w.loose ? this.shows?.plan(w).catch(() => null) : this.shows?.plan(w));
+              return done ?? (w.other ? this.run(w.other, options) : null);
+            },
+            dock: async (w) => ({ page: "home", ...await this.dock?.plan(w) ?? { say: "Esse não está na tela inicial." } }),
+            quote: async (w) => await this.quotes?.plan(w) ?? (w.search ? this.search(w.search) : null),
+            write: () => ({ say: "Pode escrever.", page: "write", quiet: true }),
+            freebies: (w) => this.freebies?.plan(w) ?? null,
+            whisper: (w) => this.whisper?.plan(w, { sources: Boolean(this.messages?.linked && this.messages.notify || this.toasts?.wanted) }) ?? { say: "Isso só funciona no Windows." },
+            "pet-voice": ({ on }) => {
+              this.petVoice?.(on);
+              return { say: on ? this.creature?.kind ? "Voltei a falar como o bicho." : "Certo. Quando eu for um bicho, falo com a voz dele." : "Certo, falo com a minha voz de sempre." };
+            },
+            ufc: (w) => this.ufc?.plan(w) ?? null,
+            aloud: (w, options) => this.aloud?.plan(w, options) ?? { say: "Isso só funciona no Windows." },
             "cs-mine": (w) => this.cs?.mine?.plan(w) ?? { say: "Isso só funciona no Windows." },
             "cs-team": async (w) => await this.cs?.teams.plan(w) ?? (w.search ? this.search(w.search) : null),
             copies: (w, options) => this.copies?.plan(w, { ...options, paste: (text) => this.texts?.paste(text) ?? false }) ?? null,
             "text-work": (w, options) => this.texts?.run(w, options) ?? null,
             "text-copy": async ({ text }) => (await this.copies?.put(text), { say: "Copiei.", quiet: true }),
+            "close-app": (w) => this.care?.shut(w) ?? null,
             care: (w, options) => this.care?.plan(w, options) ?? null,
             "care-reveal": async ({ file }) => (await this.pc.reveal(file), { say: "Está na pasta.", quiet: true }),
             update: (w) => this.update(w),
@@ -13632,7 +14581,7 @@ ${said.otto}` : said.otto, at, by };
         addNote({ text, list = null, file = false }) {
           const added = this.notes.add(splitItems(text, list), list, { file });
           const what = together(added.map((n) => n.text));
-          return { say: list ? `Pus ${what} na ${LISTS[list]}.` : "Anotado.", title: what, text: list ? `Na ${LISTS[list]}` : "Anotado", page: "notes", added };
+          return { say: list === "tarefas" ? `Anotei nas tarefas: ${what}.` : list ? `Pus ${what} na ${LISTS[list]}.` : "Anotado.", title: what, text: list ? `Na ${LISTS[list]}` : "Anotado", page: "notes", added };
         }
         listNotes({ list = null } = {}) {
           const items = this.notes.list().filter((n) => !list || n.list === list);
@@ -13667,7 +14616,7 @@ ${said.otto}` : said.otto, at, by };
         /** O que está ligado agora, para quem interpreta a frase (ver HABITS em requests.js). */
         habits() {
           const focus = this.focus?.view();
-          return { tools: Boolean(this.care), noting: Boolean(this.meeting?.on), routines: this.routines?.list() ?? null, focus: focus && (focus.paused ? "paused" : "running"), playing: Boolean(this.bridge.state.media?.playing), water: Boolean(this.water?.view().on), weather: this.weather?.recent ?? null, inbox: Boolean(this.messages?.reading), pilot: Boolean(this.access?.ready), chats: this.messages?.linked ? { front: Boolean(this.messages.inSight()) } : null, fresh: this.wallet?.fresh() ?? null, noted: Boolean(this.wallet?.noted), owing: this.owed && { known: this.owed.names(), fresh: this.owed.fresh() && this.owed.last.at >= (this.wallet?.last?.at ?? 0) }, contas: this.wallet?.names?.() ?? null, ...this.memory?.habits(this.wallet?.last?.at), ...this.talks?.habits(), due: this.timers?.items?.map(({ label }) => label), ...this.myapps?.habits(), toasts: this.toasts?.habits() ?? null };
+          return { tools: Boolean(this.care), aloud: this.aloud ? this.aloud.paused ? "half" : "on" : null, noting: Boolean(this.meeting?.on), routines: this.routines?.list() ?? null, focus: focus && (focus.paused ? "paused" : "running"), playing: Boolean(this.bridge.state.media?.playing), water: Boolean(this.water?.view().on), weather: this.weather?.recent ?? null, inbox: Boolean(this.messages?.reading), pilot: Boolean(this.access?.ready), chats: this.messages?.linked ? { front: Boolean(this.messages.inSight()) } : null, fresh: this.wallet?.fresh() ?? null, noted: Boolean(this.wallet?.noted), owing: this.owed && { known: this.owed.names(), fresh: this.owed.fresh() && this.owed.last.at >= (this.wallet?.last?.at ?? 0) }, contas: this.wallet?.names?.() ?? null, ...this.memory?.habits(this.wallet?.last?.at), ...this.talks?.habits(), due: this.timers?.items?.map(({ label }) => label), ...this.myapps?.habits(), toasts: this.toasts?.habits() ?? null };
         }
         // ---------- previsão do tempo ----------
         async forecast(wish, { wait = () => {
@@ -13940,7 +14889,7 @@ ${said.otto}` : said.otto, at, by };
           if (topic === "thanks") return { say: pick(COMPLIMENTS, this.random) };
           if (topic === "night") return { say: "Boa noite! Até amanhã." };
           if (topic === "privacy") {
-            return this.listening() ? { say: "Só presto atenção no meu nome. O som do microfone nunca sai deste computador; o que você me pede e eu não resolvo sozinho vai, em texto, para a Anthropic." } : { say: "Não. O microfone está desligado: só leio o que você escreve. O que eu não resolvo sozinho vai para a Anthropic, pela sua chave." };
+            return this.listening() ? { say: "Só presto atenção no meu nome. O som do microfone nunca sai deste PC; o que você me pede e eu não resolvo sozinho vai, em texto, para a Anthropic." } : { say: "Não. O microfone está desligado: só leio o que você escreve. O que eu não resolvo sozinho vai para a Anthropic, pela sua chave." };
           }
           if (topic === "who") return { say: "Eu sou o Otto. Moro aqui na sua tela e ajudo no que der." };
           const hour = new Date(this.now()).getHours();
@@ -13955,7 +14904,7 @@ ${said.otto}` : said.otto, at, by };
         }
         help() {
           return {
-            say: "Abro programas, sites e seus arquivos, anoto seus gastos e as suas notas fiscais, mando mensagem no WhatsApp com o seu ok, digo a previsão do tempo, o dólar e as notícias, dou ideia de janta, confiro se é golpe, pesquiso, toco e pauso a música, mudo o volume e o brilho da tela, crio timers e lembretes, anoto, faço contas, tiro print e bloqueio o computador. É só pedir.",
+            say: "Abro programas e arquivos, mando mensagem com o seu ok, cuido dos seus gastos, lembretes, músicas e séries, leio e traduzo a tela, e mais. Separei tudo por assunto.",
             page: "help"
           };
         }
@@ -15779,6 +16728,7 @@ Se ela disser outra coisa agora, vale o que ela diz agora.
   var require_tools = __commonJS({
     "../src/main/tools.js"(exports, module) {
       "use strict";
+      var { whatsNew } = require_whatsnew();
       var { SHORT: BRIEF, opensAlone } = require_address();
       var { PROGRAMS, SEARCH, SITES } = require_catalog();
       var { looksLikeKey } = require_key();
@@ -15844,6 +16794,8 @@ Se ela disser outra coisa agora, vale o que ela diz agora.
         tool("copiar_texto", "Deixa um texto pronto para a pessoa colar com Ctrl+V. Use quando ela pedir para copiar ou quando o resultado for um texto para usar em outro lugar.", { texto: text("O texto a copiar.") }),
         tool("escrever_whatsapp", "Deixa uma mensagem de WhatsApp pronta num cartão, que mostra a pessoa e o texto e pergunta se pode mandar. Você nunca envia: só a pessoa, com um ok no cartão. Uma por vez.", { para: text("O nome do contato ou do grupo, como a pessoa disse."), texto: text("A mensagem, já do jeito que quem recebe vai ler.") }),
         tool("ver_tempo", "Diz a previsão do tempo de verdade: chuva, temperatura e céu, até uma semana à frente. Use sempre que a resposta depender do tempo; nunca chute.", { quando: choice(Object.keys(WHEN)), cidade: text("Só se a pessoa disse o nome de uma cidade, como ela disse. Vazio para a cidade dela.") }, ["quando"]),
+        tool("ver_novidades", "Traz o que há de novo no que a pessoa acompanha (séries, time, UFC) e as manchetes do dia. Use sempre que ela perguntar de novidades ou notícias, mesmo sem dizer sobre o quê.", { so_dela: { type: "boolean", description: "true se ela quer só o que ela acompanha ou já contou, sem as manchetes." } }),
+        tool("acompanhar_series", "Guarda no Otto as séries, os animes, os desenhos ou as novelas que a pessoa assiste, e ele passa a avisar quando sai episódio novo. Use sempre que ela contar o que assiste ou pedir novidades de uma série; nunca pesquise no navegador para isso.", { acao: choice(["guardar", "tirar", "ver_lista", "proximo_episodio"]), nomes: { type: "array", items: { type: "string" }, description: "Os nomes, como a pessoa disse. Vazio em ver_lista." }, anime: { type: "boolean", description: "true se for anime." } }, ["acao", "nomes"]),
         tool("tirar_print", "Tira uma foto da tela e salva em Imagens. Você não vê a imagem."),
         tool("bloquear_computador", "Bloqueia o Windows. Use só quando a pessoa pedir."),
         tool("ler_arquivo_aberto", 'Lê o texto do arquivo que a pessoa está vendo no Abre aí, o leitor do Otto: contrato, livro, nota, planilha. Use quando ela perguntar de "isso", "esse arquivo" ou "esse contrato" com um arquivo aberto. As linhas [página N] dizem onde cada parte está.', { sobre: text('O assunto da pergunta em uma ou duas palavras, como "multa" ou "prazo", para receber só os trechos que falam dele. Vazio para resumir o arquivo todo.') }, []),
@@ -15862,7 +16814,7 @@ Se ela disser outra coisa agora, vale o que ela diz agora.
           { tarefa: text("A tarefa completa, em português, com o programa ou site, os nomes e os textos exatos.") }
         )
       ];
-      var READERS = /* @__PURE__ */ new Set(["ler_texto_copiado", "listar_notas", "ver_estado", "ver_gastos", "ler_arquivo_aberto", "ver_marcas", "sugerir_janta", "conferir_golpe", "ver_tela", "usar_computador"]);
+      var READERS = /* @__PURE__ */ new Set(["ler_texto_copiado", "listar_notas", "ver_estado", "ver_gastos", "ver_novidades", "ler_arquivo_aberto", "ver_marcas", "sugerir_janta", "conferir_golpe", "ver_tela", "usar_computador"]);
       var STRANGERS = /* @__PURE__ */ new Set(["ler_arquivo_aberto", "ver_marcas", "ver_tela"]);
       var FOREIGN = /* @__PURE__ */ new Set(["ler_texto_copiado", "conferir_golpe", "ver_estado"]);
       var waits = (name, { stranger, foreign, noted } = {}) => stranger || foreign && ["usar_computador", "apagar_nota", "cancelar_timer"].includes(name) || noted && name === "usar_computador";
@@ -15872,6 +16824,7 @@ Se ela disser outra coisa agora, vale o que ela diz agora.
         criar_timer: ({ texto }) => texto ? ["Criar este lembrete?", texto, `Criar o lembrete “${texto}”?`] : ["Criar o timer?"],
         anotar: ({ texto }) => ["Anotar isto?", texto, `Anotar “${texto}”?`],
         copiar_texto: ({ texto }) => ["Copiar este texto?", texto, `Copiar este texto? “${texto}”`],
+        acompanhar_series: ({ nomes }) => ["Mexer nas suas séries?", (nomes ?? []).join(", "), `Mexer nas suas séries: ${(nomes ?? []).join(", ")}?`],
         pesquisar: ({ termo }) => ["Pesquisar isto no navegador?", termo, `Pesquisar “${termo}” no navegador?`],
         abrir_site: ({ url }) => ["Abrir este endereço?", url, `Abrir ${url}?`],
         abrir_programa: ({ nome }) => ["Abrir este programa?", nome, `Abrir ${nome}?`],
@@ -15905,6 +16858,7 @@ Se ela disser outra coisa agora, vale o que ela diz agora.
         mudar_volume: () => "mudei o volume",
         abrir_programa: ({ nome }) => `abri ${nome}`,
         abrir_site: () => "abri o site",
+        acompanhar_series: () => "mexi na sua lista de séries",
         pesquisar: ({ termo }) => `abri a pesquisa por ${termo}`,
         abrir_pasta: () => "abri a pasta",
         abrir_arquivo: () => "procurei o arquivo",
@@ -16092,6 +17046,12 @@ Se ela disser outra coisa agora, vale o que ela diz agora.
             skills.weather.forget();
             return "A pessoa ainda não disse em que cidade mora. Pergunte a cidade e chame de novo com ela.";
           },
+          // Agenda e contas não vão para a IA: quem as conta é o Otto, quando o pedido é direto.
+          async ver_novidades({ so_dela = false } = {}) {
+            const { shows, football, cs, ufc } = skills;
+            const { say, aloud } = await whatsNew({ shows, football, cs, ufc }, { mine: Boolean(so_dela), news: () => skills.run({ type: "news" }) });
+            return aloud ?? say;
+          },
           ler_arquivo_aberto: ({ sobre = "" }) => skills.myapps.textForAi(String(sobre)),
           ver_marcas: () => skills.myapps.marksForAi(),
           async sugerir_janta({ ingredientes }) {
@@ -16119,6 +17079,18 @@ Se ela disser outra coisa agora, vale o que ela diz agora.
             if (!skills.memory) throw new Error("A memória não funciona aqui.");
             const words = (t) => plain(String(t).normalize("NFC")).replace(/[^a-z0-9]+/g, " ").trim();
             return skills.memory.learn(needText(texto, "texto"), { ...asked, pasted: asked.pasted || words(await clip.read()).includes(words(texto)) });
+          },
+          // O nome vai para o TVmaze: só um que a própria pessoa disse, e nenhum depois de ler coisa de fora.
+          async acompanhar_series({ acao, nomes = [], anime = false }, { said = "", outside = [] } = {}) {
+            if (!skills.shows) throw new Error("As séries não funcionam aqui.");
+            const act2 = pick({ guardar: "follow", tirar: "unfollow", ver_lista: "list", proximo_episodio: "next" }, acao);
+            const words = (t) => plain(String(t).normalize("NFC")).replace(/[^a-z0-9]+/g, "");
+            const names = (Array.isArray(nomes) ? nomes : []).map((name) => String(name).trim()).filter(Boolean).slice(0, 20);
+            if (act2 !== "list" && !names.length) throw new Error('Informe "nomes".');
+            if (names.some((name) => outside.length || name.length > 80 || !words(name) || !words(said).includes(words(name)))) throw new Error("Só guardo o nome que a pessoa disse, do jeito que ela disse.");
+            const result = await skills.shows.plan({ do: act2, ...names.length > 1 && act2 !== "next" ? { names } : { name: names[0] }, ...anime && { kind: "anime" } });
+            if (result.rows || result.buttons?.length) skills.shown = result;
+            return result.rows ? `${result.say} Está na tela.` : result.say;
           },
           tirar_print: () => act({ type: "screenshot" }),
           bloquear_computador: () => act({ type: "lock" }),
@@ -16654,6 +17626,854 @@ ${known}` : SYSTEM;
     }
   });
 
+  // ../src/main/shows.js
+  var require_shows = __commonJS({
+    "../src/main/shows.js"(exports, module) {
+      "use strict";
+      var { whenIs, clock, midnight } = require_calendar();
+      var streams = require_streams();
+      var FILE = "series.json";
+      var API = "https://api.tvmaze.com";
+      var SITE = /^https:\/\/www\.tvmaze\.com\/shows\/\d+\//;
+      var HOUR = 36e5;
+      var DAY = 24 * HOUR;
+      var EVERY = 12 * HOUR;
+      var AGAIN = HOUR;
+      var NEWS = 36 * HOUR;
+      var APART = 700;
+      var MOST = 40;
+      var BACK = 6;
+      var KNOWN = 85;
+      var KINDS = /* @__PURE__ */ new Set(["Scripted", "Animation", "Documentary", "Reality"]);
+      var HERE = {
+        "a casa do dragao": "house of the dragon",
+        "os simpsons": "the simpsons",
+        ruptura: "severance",
+        "rick e morty": "rick and morty",
+        "round 6": "squid game",
+        "o urso": "the bear",
+        invencivel: "invincible",
+        "todo mundo odeia o chris": "everybody hates chris",
+        "um maluco no pedaco": "the fresh prince of bel air",
+        "eu a patroa e as criancas": "my wife and kids",
+        "dois homens e meio": "two and a half men",
+        "cavaleiro dos sete reinos": "a knight of the seven kingdoms",
+        "o cavaleiro dos sete reinos": "a knight of the seven kingdoms",
+        wandinha: "wednesday",
+        demolidor: "daredevil born again",
+        pacificador: "peacemaker",
+        "a roda do tempo": "the wheel of time",
+        "os aneis de poder": "the lord of the rings the rings of power",
+        "senhor dos aneis os aneis de poder": "the lord of the rings the rings of power",
+        "o problema dos 3 corpos": "3 body problem",
+        "treta": "beef",
+        "uma familia da pesada": "family guy",
+        "um dia de cada vez": "one day at a time",
+        "ataque dos titas": "attack on titan",
+        "o verao que mudou minha vida": "the summer i turned pretty",
+        "os outros": "os outros",
+        bridgertons: "bridgerton",
+        "a diplomata": "the diplomat",
+        "o ultimo de nos": "the last of us",
+        "elite": "elite",
+        "berlim": "berlin",
+        "lobo solitario": "lone wolf",
+        "e o big bang": "the big bang theory",
+        "anatomia de grey": "greys anatomy",
+        "a lei e a ordem": "law and order"
+      };
+      var plain = (text) => String(text ?? "").normalize("NFD").replace(new RegExp("\\p{M}", "gu"), "").toLowerCase().replace(/['’]/g, "").replace(/&/g, " and ").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+      var clean = (text) => String(text ?? "").replace(/[\u0000-\u001f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 90);
+      var glued = (text) => text.replace(/ /g, "");
+      var sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+      function episodeOf(raw) {
+        const at = Date.parse(raw?.airstamp ?? "");
+        if (!Number.isFinite(at)) return null;
+        return { season: Number(raw.season) || 0, number: Number(raw.number) || null, at, day: /^\d{4}-\d\d-\d\d$/.test(raw.airdate ?? "") ? raw.airdate : null, timed: Boolean(raw.airtime) };
+      }
+      var showOf = (raw) => ({ id: Number(raw.id), name: clean(raw.name), url: SITE.test(raw.url ?? "") ? raw.url : null, year: String(raw.premiered ?? "").slice(0, 4), ended: raw.status === "Ended", weight: Number(raw.weight) || 0, by: clean((raw.webChannel ?? raw.network)?.name), site: typeof raw.officialSite === "string" ? raw.officialSite.slice(0, 300) : null, anime: raw.type === "Animation", on: streams.guess({ channel: (raw.webChannel ?? raw.network)?.name, anime: raw.type === "Animation" && raw.language === "Japanese" }) });
+      var placeOf = (show) => show.mine ?? show.on ?? null;
+      var title = ({ season, number }) => `${number ? `episódio ${number}` : "episódio especial"} da temporada ${season}`;
+      var Shows = class {
+        /** @param tell ({ title, text }, show) o aviso   @param open (endereço) no navegador */
+        constructor({ store, fetch, tell = () => {
+        }, open = () => {
+        }, now = Date.now, wait = sleep }) {
+          Object.assign(this, { store, fetch, tell, open, now, wait });
+          const saved = store.read(FILE, null) ?? {};
+          this.shows = Array.isArray(saved.shows) ? saved.shows.filter((show) => Number.isInteger(show?.id) && typeof show.name === "string").slice(0, MOST) : [];
+          this.told = new Set(Array.isArray(saved.told) ? saved.told.slice(-120) : []);
+        }
+        start() {
+          this.beat = setInterval(() => this.tick().catch(() => {
+          }), 5 * 6e4);
+          this.beat.unref?.();
+        }
+        stop() {
+          clearInterval(this.beat);
+        }
+        save() {
+          this.store.write(FILE, { shows: this.shows, told: [...this.told].slice(-120) });
+        }
+        async ask(path) {
+          const reply = await this.fetch(`${API}${path}`, { signal: AbortSignal.timeout(15e3) }).catch(() => null);
+          if (reply?.status === 404) return null;
+          if (!reply?.ok) throw new Error("Não consegui ver as séries agora. Tente daqui a pouco.");
+          return reply.json();
+        }
+        /**
+         * As séries que podem ser a que ela disse, a mais provável primeiro. sure: é a primeira.
+         * kind: 'anime' quando ela disse que é um.   exact: só vale o nome certo (ela não disse que era uma série)
+         */
+        async find(said, { kind = null, exact = false } = {}) {
+          const name = HERE[plain(said)] ?? plain(said);
+          let found = await this.ask(`/search/shows?q=${encodeURIComponent(name)}`) ?? [];
+          if (!found.length && / e /.test(name)) found = await this.ask(`/search/shows?q=${encodeURIComponent(name.replace(/ e /g, " and "))}`) ?? [];
+          const all = found.map(({ show }) => showOf(show)).filter(({ id, name: title2 }) => Number.isInteger(id) && title2);
+          const spellings = [name, name.replace(/ e /g, " and ")].map(glued);
+          let same = all.filter((show) => spellings.includes(glued(plain(show.name)))).sort((a, b) => b.weight - a.weight);
+          if (!same.length) same = all.filter((show) => show.weight >= 90 && spellings.includes(glued(plain(show.name.split(":")[0])))).slice(0, 1);
+          if (!same.length && all[0]?.weight >= 75) {
+            const other = await this.ask(`/shows/${all[0].id}/akas`).catch(() => null);
+            if (Array.isArray(other) && other.some((aka) => spellings.some((one) => glued(plain(aka?.name)).startsWith(one)))) same = [all[0]];
+          }
+          if (kind === "anime" && same.filter(({ anime }) => anime).length) same = same.filter(({ anime }) => anime);
+          if (exact && !same.some(({ weight }) => weight >= 60)) return { sure: false, options: [] };
+          if (same.length === 1 || same.length && same[0].weight - same[1].weight >= 10) return { sure: true, options: [same[0]] };
+          const options = (same.length ? same : all.filter(({ weight }) => weight >= 40)).slice(0, 4);
+          return { sure: false, options };
+        }
+        async look(show) {
+          const raw = await this.ask(`/shows/${show.id}?embed[]=nextepisode&embed[]=previousepisode`);
+          if (!raw) return show;
+          const { nextepisode, previousepisode } = raw._embedded ?? {};
+          return { ...showOf(raw), next: episodeOf(nextepisode), last: episodeOf(previousepisode), seen: this.now() };
+        }
+        when({ at, day, timed }) {
+          if (timed) return whenIs(at, this.now());
+          return whenIs(day ? (/* @__PURE__ */ new Date(`${day}T12:00:00`)).getTime() : at, this.now(), true);
+        }
+        /** ", na Netflix", ou o canal de fora quando não se sabe onde passa aqui. */
+        place(show) {
+          const key = placeOf(show);
+          return key ? `, ${streams.at(key)}` : show.by ? `, no canal ${show.by}` : "";
+        }
+        watch(show) {
+          const url = streams.address(placeOf(show), show);
+          if (!url) return false;
+          this.open(url);
+          return true;
+        }
+        /** A página das séries: cada uma com o que vem, a mais próxima na frente. */
+        page() {
+          const now = this.now();
+          const coming = ({ next }) => next && next.at > now ? next : null;
+          return [...this.shows].sort((a, b) => (coming(a)?.at ?? Infinity) - (coming(b)?.at ?? Infinity) || Number(a.ended) - Number(b.ended) || a.name.localeCompare(b.name, "pt-BR")).map((show) => {
+            const next = coming(show);
+            const place = placeOf(show);
+            return { id: show.id, name: show.name, next: next ? `${title(next).replace(/^e/, "E")}, ${this.when(next)}` : show.ended ? "Já terminou" : "Sem data para o próximo", soon: Boolean(next), on: place ? streams.at(place).replace(/^n[ao] /, "") : null };
+          });
+        }
+        /** Tirar pela página, com volta. @returns o nome dela */
+        drop(id) {
+          const at = this.shows.findIndex((show) => show.id === id);
+          if (at < 0) return null;
+          this.gone = { at, show: this.shows[at] };
+          this.shows.splice(at, 1);
+          this.save();
+          return this.gone.show.name;
+        }
+        undrop() {
+          if (!this.gone || this.shows.some(({ id }) => id === this.gone.show.id)) return;
+          this.shows.splice(this.gone.at, 0, this.gone.show);
+          this.gone = null;
+          this.save();
+        }
+        link(show) {
+          const see = placeOf(show) ? [{ label: `Abrir ${streams.at(placeOf(show))}`, wish: { type: "shows", do: "watch", id: show.id, ...show.mine && { on: show.mine } } }] : [];
+          return show.url ? [...see, { label: "Ver no TVmaze", wish: { type: "shows", do: "open", url: show.url } }] : see;
+        }
+        about(show) {
+          if (show.next) return `${show.name}: ${title(show.next)} sai ${this.when(show.next)}${this.place(show)}.`;
+          return show.ended ? `${show.name} já terminou.` : `${show.name} ainda não tem data para o próximo episódio.`;
+        }
+        options(options, wish) {
+          if (!options.length) return { say: "Não achei essa série. Tente pelo nome original dela." };
+          return { say: options.length === 1 ? "É esta?" : "Qual destas?", rows: options.map((show) => ({ kind: "show", stem: show.name, end: "", where: [show.year, show.by].filter(Boolean).join(", "), wish: { type: "shows", ...wish, id: show.id } })) };
+        }
+        /** Várias de uma vez: guarda todas e conta quais. Entre duas do mesmo nome fica a mais conhecida, com o ano à vista. */
+        async followAll({ names, kind, on, loose }) {
+          const [kept, lost] = [[], []];
+          const add = async (name) => {
+            const { sure, options } = await this.find(name, { kind, exact: true });
+            const [show] = options;
+            if (!show) return false;
+            if (this.shows.some(({ id }) => id === show.id)) return kept.push(show.name);
+            if (this.shows.length >= MOST) return false;
+            const full = { ...await this.look(show), said: name, mine: on };
+            this.shows.push(full);
+            return kept.push(sure || !full.year ? full.name : `${full.name} (${full.year})`);
+          };
+          for (const name of names) {
+            const parts = name.split(/ e /);
+            for (let from = 0; from < parts.length; ) {
+              let till = parts.length;
+              while (till > from && !await add(parts.slice(from, till).join(" e "))) till--;
+              if (till === from) lost.push(parts[from]);
+              from = Math.max(till, from + 1);
+            }
+          }
+          if (!kept.length) return loose ? null : { say: "Não achei nenhuma dessas. Tente pelo nome original delas." };
+          this.save();
+          const list = (all) => all.join(", ").replace(/, ([^,]*)$/, " e $1");
+          return { say: `Guardei na sua lista: ${list(kept)}. Aviso quando sair episódio novo.${lost.length ? ` Não achei: ${list(lost)}.` : ""}`, buttons: [{ label: "Ver a lista", wish: { type: "shows", do: "list" } }] };
+        }
+        /** wish: { do: 'follow' | 'unfollow' | 'list' | 'week' | 'next' | 'where' | 'watch' | 'new' | 'open', name, on, id, url }. on: o streaming que ela disse */
+        async plan(wish) {
+          if (wish.do === "open") return SITE.test(wish.url ?? "") ? (this.open(wish.url), { say: "Abri no navegador.", quiet: true }) : { say: "Não achei a página dela." };
+          if (wish.names && wish.do === "follow") return this.followAll(wish);
+          if (wish.names) {
+            const done = [];
+            for (const name of wish.names) done.push(await this.plan({ ...wish, names: void 0, name }));
+            return done.every((one) => !one) ? null : { say: done.filter(Boolean).map(({ say }) => say).join(" ") };
+          }
+          if (wish.do === "new") return this.novelties(wish.on ?? null);
+          if (wish.do === "list") {
+            if (!this.shows.length) return { say: "Você ainda não acompanha nenhuma série comigo. Diga, por exemplo: acompanha a série The Last of Us." };
+            return { say: "As séries que eu acompanho para você:", rows: [...this.shows].sort((a, b) => (a.next?.at > this.now() ? a.next.at : Infinity) - (b.next?.at > this.now() ? b.next.at : Infinity) || 0).slice(0, 12).map((show2) => ({ kind: "show", stem: show2.name, end: "", where: show2.next && show2.next.at > this.now() ? `Sai ${this.when(show2.next)}` : show2.ended ? "Terminou" : "Sem data ainda", wish: { type: "shows", do: "next", id: show2.id } })) };
+          }
+          if (wish.do === "week") {
+            const now = this.now();
+            const till = midnight(now, wish.today ? 1 : 7);
+            const soon = this.shows.flatMap((show2) => [show2.last, show2.next].filter((ep) => ep && ep.at >= midnight(now) && ep.at < till).map((ep) => ({ show: show2, ep })));
+            if (!soon.length) return { say: this.shows.length ? `Nenhuma das suas séries tem episódio ${wish.today ? "hoje" : "nos próximos sete dias"}.` : "Você ainda não acompanha nenhuma série comigo." };
+            return { say: wish.today ? "Hoje tem:" : "Nos próximos dias:", rows: soon.sort((a, b) => a.ep.at - b.ep.at).slice(0, 8).map(({ show: show2, ep }) => ({ kind: "show", stem: show2.name, end: "", where: `${title(ep).replace(/^e/, "E")}, ${this.when(ep)}` })) };
+          }
+          const words = plain(HERE[plain(wish.name)] ?? wish.name);
+          const mine = this.shows.find((show2) => show2.id === wish.id || words && (plain(show2.name) === words || plain(show2.said) === plain(wish.name))) ?? (words.length > 3 ? this.shows.find((show2) => ` ${plain(show2.name)} `.includes(` ${words} `)) : void 0);
+          if (wish.do === "unfollow") {
+            if (!mine) return wish.loose ? null : { say: "Eu não estava acompanhando essa série." };
+            this.shows = this.shows.filter((show2) => show2 !== mine);
+            this.save();
+            return { say: `Não aviso mais de ${mine.name}.` };
+          }
+          let show = mine ?? (wish.id ? { id: wish.id } : null);
+          if (!show) {
+            let { sure, options } = await this.find(wish.name, { kind: wish.kind, exact: wish.loose });
+            if (!options.length && wish.do === "follow" && / e /.test(wish.name)) return this.followAll({ ...wish, names: [wish.name] });
+            if (!options.length && wish.loose) return null;
+            const there = wish.on ? options.filter((one) => placeOf(one) === wish.on) : [];
+            if (!sure && there.length === 1) [sure, options] = [true, there];
+            if (!sure) return this.options(options, { do: wish.do, said: wish.name, ...wish.on && { on: wish.on } });
+            [show] = options;
+          }
+          show = { ...await this.look(show), said: wish.said ?? wish.name ?? show.said, mine: wish.on ?? show.mine };
+          if (!show.name) return { say: "Não achei essa série. Tente pelo nome original dela." };
+          const at = this.shows.findIndex(({ id }) => id === show.id);
+          if (at >= 0) this.shows[at] = show;
+          if (wish.do === "watch" && this.watch(show)) {
+            if (at >= 0) this.save();
+            return { say: `Abri ${show.name} ${streams.at(placeOf(show))}.`, quiet: true };
+          }
+          if (wish.do === "watch" || wish.do === "where") {
+            const key = placeOf(show);
+            return { say: key ? `${show.name} costuma estar ${streams.at(key)}. Se você vê em outro, diga, por exemplo: abre a série ${show.name} ${streams.at(key === "netflix" ? "prime" : "netflix")}.` : `Não sei em qual streaming ${show.name} está aqui${show.by ? `; lá fora é do canal ${show.by}` : ""}. Diga, por exemplo: abre a série ${show.name} na Netflix.`, buttons: this.link(show) };
+          }
+          if (wish.do === "next") {
+            if (at >= 0) this.save();
+            return { say: this.about(show), buttons: [...at < 0 && !show.ended ? [{ label: "Me avisa", wish: { type: "shows", do: "follow", id: show.id } }] : [], ...this.link(show)] };
+          }
+          if (at < 0) {
+            if (this.shows.length >= MOST) return { say: `Já acompanho ${MOST} séries. Tire uma para eu pôr esta.` };
+            this.shows.push(show);
+          }
+          this.save();
+          if (show.ended && !show.next) return { say: `${at < 0 ? "Guardei na sua lista" : "Já está na sua lista"}. ${show.name} já terminou, mas se voltar com episódio novo eu aviso.`, buttons: this.link(show) };
+          return { say: `${at < 0 ? "Certo, eu aviso" : "Já estou de olho"}. ${this.about(show)}`, buttons: this.link(show) };
+        }
+        // ---------- as novidades de todos ----------
+        /** O que saiu no mundo todo, dia a dia, nos últimos dias. Fica guardado por algumas horas. */
+        async releases() {
+          if (this.fresh && this.now() - this.fresh.at < 4 * HOUR) return this.fresh.shows;
+          const days = Array.from({ length: BACK + 1 }, (_, i) => new Date(midnight(this.now(), -i)).toLocaleDateString("sv-SE"));
+          const found = /* @__PURE__ */ new Map();
+          for (const day of days) {
+            for (const raw of await this.ask(`/schedule/web?date=${day}&country=`) ?? []) {
+              const show = raw?._embedded?.show;
+              if (!show || !KINDS.has(show.type)) continue;
+              const one = found.get(show.id) ?? { ...showOf(show), day, count: 0, season: raw.season, first: false };
+              if (!one.on || one.weight < KNOWN) continue;
+              if (day === one.day) one.count++;
+              if (raw.number === 1) one.first = true;
+              found.set(show.id, one);
+            }
+            await this.wait(120);
+          }
+          this.fresh = { at: this.now(), shows: [...found.values()].sort((a, b) => Number(b.first) - Number(a.first) || b.weight - a.weight || (a.day < b.day ? 1 : -1)) };
+          return this.fresh.shows;
+        }
+        async novelties(on) {
+          const all = (await this.releases()).filter((show) => !on || show.on === on);
+          const where = on ? streams.at(on) : "nos streamings";
+          if (!all.length) return { say: `Não achei novidade conhecida ${where} nos últimos dias.` };
+          const what = ({ first, season, count }) => first ? season > 1 ? `Estreou a temporada ${season}` : "Série nova" : count > 1 ? `${count} episódios novos` : "Episódio novo";
+          const since = (day) => {
+            const ago = Math.round((midnight(this.now()) - (/* @__PURE__ */ new Date(`${day}T00:00:00`)).getTime()) / DAY);
+            return ago <= 0 ? "hoje" : ago === 1 ? "ontem" : `dia ${Number(day.slice(8))}`;
+          };
+          return { say: `O que saiu ${where} nos últimos dias. No Brasil pode variar:`, rows: all.slice(0, 8).map((show) => ({ kind: "show", stem: show.name, end: "", where: `${what(show)}, ${on ? "" : `${streams.at(show.on)}, `}${since(show.day)}`, wish: { type: "shows", do: "next", id: show.id } })) };
+        }
+        // ---------- os avisos ----------
+        async tick() {
+          if (this.busy) return;
+          this.busy = true;
+          try {
+            const now = this.now();
+            for (const { id } of [...this.shows]) {
+              const show = this.shows.find((one) => one.id === id);
+              if (!show) continue;
+              const out = show.next && show.next.at <= now;
+              if (now - Math.max(show.seen ?? 0, 0) < (out ? AGAIN : EVERY) && !(out && !this.told.has(this.key(show, show.next)))) continue;
+              if (now - (show.tried ?? 0) < AGAIN && !(out && !show.tried)) continue;
+              show.tried = now;
+              const fresh = await this.look(show).catch(() => null);
+              if (out) await this.news(show, show.next);
+              if (!fresh || !this.shows.includes(show)) continue;
+              if (fresh.last && fresh.last.at > (show.seen ?? now) && fresh.last.at !== show.next?.at) await this.news({ ...fresh, mine: show.mine }, fresh.last);
+              this.shows[this.shows.indexOf(show)] = { ...fresh, said: show.said, mine: show.mine };
+              this.save();
+              await this.wait(APART);
+            }
+          } finally {
+            this.busy = false;
+          }
+        }
+        key({ id }, { season, number, at }) {
+          return `${id} ${season} ${number ?? at}`;
+        }
+        async news(show, episode) {
+          const key = this.key(show, episode);
+          if (this.told.has(key)) return;
+          this.told.add(key);
+          this.save();
+          if (this.now() - episode.at > NEWS) return;
+          const same = episode.day ? await this.ask(`/shows/${show.id}/episodesbydate?date=${episode.day}`).catch(() => null) : null;
+          const many = Array.isArray(same) ? same.filter((ep) => ep.season === episode.season).length : 1;
+          this.tell({ title: `Saiu episódio novo de ${show.name}`, text: many > 1 ? `São ${many} episódios da temporada ${episode.season}${this.place(show)}.` : `É o ${title(episode)}${this.place(show)}. Pode demorar um pouco para chegar aqui.` }, show);
+        }
+        today() {
+          const now = this.now();
+          return this.shows.filter(({ next }) => next && midnight(next.at) === midnight(now)).map((show) => `episódio novo de ${show.name}${show.next.timed ? ` às ${clock(show.next.at)}` : ""}`);
+        }
+      };
+      module.exports = { Shows, placeOf };
+    }
+  });
+
+  // ../src/main/ufc.js
+  var require_ufc = __commonJS({
+    "../src/main/ufc.js"(exports, module) {
+      "use strict";
+      var { whenIs, clock, midnight } = require_calendar();
+      var FILE = "ufc.json";
+      var LINK = "https://www.ufcalendar.com/api/calendar/ufc-sections.ics";
+      var MINUTE = 6e4;
+      var HOUR = 60 * MINUTE;
+      var MOST = 4 * 1024 * 1024;
+      var FRESH = 20 * MINUTE;
+      var REFRESH = 6 * HOUR;
+      var TONIGHT = 30 * MINUTE;
+      var SOON = 20 * MINUTE;
+      var AFTER = 18 * HOUR;
+      var SHOWN = 8;
+      var PARTS = { main: "Card principal", prelims: "Preliminares", "early-prelims": "Primeiras preliminares" };
+      var CLASSES = { Strawweight: "peso-palha", Flyweight: "peso-mosca", Bantamweight: "peso-galo", Featherweight: "peso-pena", Lightweight: "peso-leve", Welterweight: "meio-médio", Middleweight: "peso-médio", "Light Heavyweight": "meio-pesado", Heavyweight: "peso-pesado", Catchweight: "peso combinado", Openweight: "peso livre" };
+      var HOWS = [[/^(?:ko|tko|ko\/tko|knockout)/i, "por nocaute"], [/^technical submission|^submission/i, "por finalização"], [/^unanimous/i, "por decisão unânime"], [/^split/i, "por decisão dividida"], [/^majority/i, "por decisão majoritária"], [/^(?:dq|disq)/i, "por desclassificação"], [/decision/i, "por decisão"]];
+      var NICKS = [[/\bpoatan\b/, "alex pereira"], [/\b(?:(?:charles )?do bronx|charlinhos)\b/, "charles oliveira"], [/\b(?:paulo )?borrachinha\b/, "paulo costa"], [/\b(?:jailton )?malhadinho\b/, "jailton almeida"], [/\b(?:gilbert )?durinho\b/, "gilbert burns"]];
+      var plain = (text) => String(text ?? "").normalize("NFD").replace(new RegExp("\\p{M}", "gu"), "").toLowerCase().replace(/ł/g, "l").replace(/[^a-z0-9]+/g, " ").trim();
+      var clean = (text) => String(text ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+      var named = (who) => NICKS.reduce((text, [nick, name]) => text.replace(nick, name), plain(who));
+      function weight(text) {
+        const women = /^women's /i.test(text);
+        const interim = /^interim /i.test(text);
+        const bare = text.replace(/^(?:women's |interim )+/i, "");
+        return `${CLASSES[bare] ?? bare}${women ? " feminino" : ""}${interim ? " interino" : ""}`;
+      }
+      function fighter(text) {
+        const flag = text.match(/[\u{1F1E6}-\u{1F1FF}]{2}/u)?.[0] ?? "";
+        const land = [...flag].map((c) => String.fromCharCode(c.codePointAt(0) - 127462 + 65)).join("");
+        const rank = text.match(/#(\d+)/)?.[1];
+        return { name: clean(text.replace(/[\u{1F1E6}-\u{1F1FF}]/gu, "").replace(/#\d+|\(c\)|👑|🏆/gu, "")), land: land || null, rank: rank ? Number(rank) : null };
+      }
+      function entriesOf(text) {
+        const when = (value) => {
+          const m = value?.match(/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/);
+          return m ? Date.UTC(m[1], m[2] - 1, m[3], m[4], m[5], m[6]) : null;
+        };
+        return text.replace(/\r?\n[ \t]/g, "").split("BEGIN:VEVENT").slice(1).map((block) => {
+          const read = (name) => block.match(new RegExp(`^${name}(?:;[^:\\r\\n]*)?:(.*)$`, "m"))?.[1].trim().replace(/\\([nN,;\\])/g, (_, c) => /n/i.test(c) ? "\n" : c) ?? "";
+          const start = when(read("DTSTART"));
+          return { id: read("UID"), title: read("SUMMARY"), about: read("DESCRIPTION"), where: read("LOCATION"), status: read("STATUS"), start, end: when(read("DTEND")) ?? start };
+        }).filter(({ start }) => start !== null);
+      }
+      function boutOf(block) {
+        const [head, ...lines] = block.split("\n").map((line) => line.trim()).filter(Boolean);
+        const [a, b] = (head ?? "").split(/ vs\.? /);
+        if (!a || !b) return null;
+        const facts = lines.map((line) => line.replace(/^• ?/, ""));
+        const kind = facts.find((line) => /\brounds?\b/.test(line))?.split(" · ") ?? [];
+        const result = facts.find((line) => /^Result:/.test(line))?.slice(7).trim().split(" · ") ?? null;
+        const sides = [fighter(a), fighter(b)];
+        const winner = result?.[0].match(/^(.+?) wins$/)?.[1] ?? null;
+        return {
+          sides,
+          weight: kind[0] && !/round/.test(kind[0]) ? weight(kind[0]) : "",
+          title: kind.some((k) => /title/i.test(k)),
+          main: kind.some((k) => /main event/i.test(k)),
+          over: Boolean(result),
+          won: winner ? sides.findIndex(({ name }) => plain(name) === plain(winner)) : -1,
+          how: result && winner ? HOWS.find(([shape]) => shape.test(result[1] ?? ""))?.[1] ?? "" : "",
+          draw: Boolean(result) && /draw/i.test(result[0]),
+          round: Number(result?.at(-1).match(/^R(\d)/)?.[1]) || null
+        };
+      }
+      function eventsOf(entries) {
+        const all = /* @__PURE__ */ new Map();
+        for (const one of entries) {
+          const m = String(one.id ?? "").match(/^event-(.+?)(?:-(early-prelims|prelims|main))?@/);
+          if (!m) continue;
+          const [, id, part = null] = m;
+          const text = String(one.about ?? "");
+          const event = all.get(id) ?? { id, title: clean(one.title.replace(/^(?:main card|prelims|early prelims) · /i, "").replace(/^.*?(?=\bUFC\b)/, "")), where: clean(one.where), start: one.start, main: null, end: one.end, over: true, off: true, bouts: [] };
+          const bouts = text.split("🥊").slice(1).map(boutOf).filter(Boolean).map((bout) => ({ ...bout, part }));
+          Object.assign(event, {
+            start: Math.min(event.start, one.start),
+            end: Math.max(event.end, one.end),
+            main: part === "main" ? one.start : event.main,
+            over: event.over && /^Status: Completed/m.test(text),
+            off: event.off && (one.status === "CANCELLED" || /^Status: Cancel/m.test(text)),
+            bouts: part === "main" ? [...bouts, ...event.bouts] : part === "early-prelims" ? [...event.bouts, ...bouts] : [...event.bouts.filter((b) => b.part === "main"), ...bouts, ...event.bouts.filter((b) => b.part !== "main")]
+          });
+          all.set(id, event);
+        }
+        return [...all.values()].sort((a, b) => a.start - b.start);
+      }
+      var versus = ({ sides: [a, b] }) => `${a.name} x ${b.name}`;
+      var list = (names) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} e ${names.at(-1)}`;
+      var Ufc = class {
+        /**
+         * @param fetch o da rede do Windows
+         * @param tell  ({ title, text }) o aviso na ilha
+         */
+        constructor({ store, fetch, tell = () => {
+        }, now = Date.now }) {
+          Object.assign(this, { store, fetch, tell, now });
+          this.events = [];
+          this.at = 0;
+          const saved = store.read(FILE, null) ?? {};
+          this.alerts = saved.alerts === true;
+          this.fans = Array.isArray(saved.fans) ? saved.fans.filter((name) => typeof name === "string").slice(0, 20) : [];
+          this.told = new Set(Array.isArray(saved.told) ? saved.told.slice(-60) : []);
+        }
+        get watching() {
+          return this.alerts || this.fans.length > 0;
+        }
+        start() {
+          this.beat = setInterval(() => this.tick().catch(() => {
+          }), MINUTE);
+          this.beat.unref?.();
+        }
+        stop() {
+          clearInterval(this.beat);
+        }
+        save() {
+          this.store.write(FILE, { alerts: this.alerts, fans: this.fans, told: [...this.told].slice(-60) });
+        }
+        // ---------- a agenda deles ----------
+        load() {
+          this.loading ??= (async () => {
+            this.tried = this.now();
+            try {
+              const reply = await this.fetch(LINK, { signal: AbortSignal.timeout(2e4) }).catch(() => null);
+              if (!reply?.ok) throw new Error("Não consegui ver a agenda do UFC agora. Tente daqui a pouco.");
+              const text = await reply.text();
+              if (text.length > MOST || !/^\uFEFF?BEGIN:VCALENDAR/.test(text)) throw new Error("A agenda do UFC veio de um jeito que eu não entendi.");
+              this.events = eventsOf(entriesOf(text));
+              this.at = this.now();
+            } finally {
+              this.loading = null;
+            }
+          })();
+          return this.loading;
+        }
+        async fresh() {
+          if (this.now() - this.at > FRESH) await this.load().catch((err) => {
+            if (!this.at) throw err;
+          });
+        }
+        // ---------- o que está nela ----------
+        /** O que está acontecendo ou vem a seguir. */
+        next() {
+          const now = this.now();
+          return this.events.find((event) => !event.over && !event.off && event.end + HOUR > now) ?? null;
+        }
+        last() {
+          return this.events.findLast((event) => !event.off && event.bouts.some((bout) => bout.over)) ?? null;
+        }
+        on(from, till) {
+          const now = this.now();
+          const running = this.events.find((event) => !event.off && event.start < now && now < event.end);
+          return running && from <= now && now < till && running || (this.events.find((event) => !event.off && event.start >= from && event.start < till) ?? null);
+        }
+        times(event) {
+          const main = event.main && event.main > event.start ? `, com o card principal ${midnight(event.main) === midnight(event.start) ? "" : `já ${whenIs(event.main, this.now(), true).replace(/^dia/, "no dia")}, `}às ${clock(event.main)}` : "";
+          return `${whenIs(event.start, this.now())}${main}`;
+        }
+        /** As lutas de alguém: pelo nome inteiro ou por um pedaço dele. */
+        bouts(who) {
+          const words = named(who).split(" ").filter((word) => !["o", "a", "do", "da", "de", "dos"].includes(word));
+          if (!words.length) return [];
+          const fits = ({ name }) => words.every((word) => plain(name).split(" ").includes(word));
+          return this.events.filter((event) => !event.off).flatMap((event) => event.bouts.flatMap((bout) => {
+            const i = bout.sides.findIndex(fits);
+            return i < 0 ? [] : [{ event, bout, i }];
+          }));
+        }
+        // ---------- como ele conta ----------
+        result(bout) {
+          if (bout.won < 0) return `${versus(bout)}: ${bout.draw ? "empate" : "sem vencedor"}`;
+          const [won, lost] = bout.won ? [bout.sides[1], bout.sides[0]] : bout.sides;
+          return `${won.name} venceu ${lost.name}${bout.how ? ` ${bout.how}` : ""}${bout.round && !/decisão/.test(bout.how) ? `, no ${bout.round}º round` : ""}`;
+        }
+        row(bout, part) {
+          const about = [bout.title && "Vale o cinturão", bout.weight && bout.weight[0].toUpperCase() + bout.weight.slice(1), !bout.over && part && PARTS[part]].filter(Boolean).join(", ");
+          return { kind: "ring", stem: bout.over ? this.result(bout) : versus(bout), end: "", where: about };
+        }
+        card(event, { done = false } = {}) {
+          if (!event.bouts.length) return { say: `${event.title} é ${this.times(event)}. As lutas ainda não foram anunciadas.` };
+          const some = done ? event.bouts.filter((bout) => bout.over) : event.bouts;
+          const [top] = some;
+          const more = some.length > SHOWN ? ` São ${some.length} lutas; estas são as principais.` : "";
+          const say = done ? `No ${event.title}, ${this.result(top)}.${more}` : `${event.title}, ${this.times(event)}.${more}`;
+          const buttons = done || this.alerts || event.start < this.now() ? null : [{ label: "Me avisa antes", wish: { type: "ufc", do: "alerts", on: true } }];
+          return { say, rows: some.slice(0, SHOWN).map((bout) => this.row(bout, bout.part)), ...buttons && { buttons } };
+        }
+        /** wish: { do: 'next' | 'card' | 'list' | 'results' | 'winner' | 'fighter' | 'brazil' | 'alerts' | 'fan' | 'fans', who, on, day } */
+        async plan(wish) {
+          if (wish.do === "alerts") return this.setAlerts(wish.on);
+          if (wish.do === "fans") return { say: this.fans.length ? `Aviso das lutas de ${list(this.fans)}.` : 'Você ainda não me pediu para seguir nenhum lutador. Diga "me avisa quando o", o nome dele e "lutar".' };
+          if (wish.do === "fan" && !wish.on) return this.unfan(wish.who);
+          await this.fresh();
+          if (wish.do === "fan") return this.fan(wish.who);
+          if (wish.do === "fighter") return this.when(wish.who);
+          if (["results", "winner"].includes(wish.do)) {
+            const event2 = this.last();
+            if (!event2) return { say: "Ainda não achei nenhum resultado recente do UFC." };
+            const running = this.next();
+            const late = running && running.start < this.now() && running !== event2 ? " O de agora ainda não tem resultado aqui; eles chegam com até uma hora de atraso." : "";
+            if (wish.do === "results") return { ...this.card(event2, { done: true }), ...late && { say: `${this.card(event2, { done: true }).say}${late}` } };
+            const main = event2.bouts.find((bout) => bout.main) ?? event2.bouts[0];
+            return { say: `${main.over ? `No ${event2.title}, ${this.result(main)}.` : `A luta principal, ${versus(main)}, ainda não tem resultado aqui.`}${late}` };
+          }
+          if (wish.do === "list") {
+            const now = this.now();
+            const coming = this.events.filter((event2) => !event2.over && !event2.off && event2.end > now).slice(0, 6);
+            if (!coming.length) return { say: "Não há evento do UFC marcado." };
+            return { say: "Os próximos do UFC:", rows: coming.map((event2) => ({ kind: "ring", stem: event2.title, end: "", where: `${whenIs(event2.start, now)}${event2.where ? `, ${event2.where.split(",")[1]?.trim() || event2.where.split(",")[0]}` : ""}`.replace(/^./, (c) => c.toUpperCase()), wish: { type: "ufc", do: "card", id: event2.id } })) };
+          }
+          const picked = wish.id ? this.events.find(({ id }) => id === wish.id) : null;
+          if (typeof wish.day === "number" || wish.day === "week") {
+            const now = this.now();
+            const event2 = wish.day === "week" ? this.on(midnight(now), midnight(now, 7)) : this.on(midnight(now, wish.day), midnight(now, wish.day + 1));
+            if (!event2) {
+              const next = this.next();
+              return { say: `Não tem UFC ${wish.day === "week" ? "nos próximos sete dias" : wish.day ? "amanhã" : "hoje"}.${next ? ` O próximo é ${next.title}, ${whenIs(next.start, now)}.` : ""}` };
+            }
+            return this.card(event2, { done: event2.over });
+          }
+          const event = picked ?? this.next();
+          if (!event) return { say: "Não há evento do UFC marcado." };
+          if (wish.do === "brazil") {
+            const ours = event.bouts.filter((bout) => bout.sides.some(({ land }) => land === "BR"));
+            return ours.length ? { say: `${ours.length === 1 ? "Uma luta" : `${ours.length} lutas`} com brasileiros no ${event.title}, ${this.times(event)}.`, rows: ours.slice(0, SHOWN).map((bout) => this.row(bout, bout.part)) } : { say: `Ainda não há brasileiro no ${event.title}.` };
+          }
+          return this.card(event, { done: event.over });
+        }
+        when(who) {
+          const all = this.bouts(who);
+          const names = [...new Set(all.map(({ bout: bout2, i: i2 }) => bout2.sides[i2].name))];
+          if (!all.length) return { say: `Não achei luta marcada de ${clean(who)} nos próximos eventos do UFC.` };
+          if (names.length > 1) return { say: `Achei mais de um: ${list(names.slice(0, 4))}. Qual deles?` };
+          const [name] = names;
+          const ahead = all.find(({ bout: bout2, event: event2 }) => !bout2.over && event2.end > this.now());
+          if (!ahead) {
+            const { event: event2, bout: bout2 } = all.at(-1);
+            return { say: bout2.over ? `Ele não tem luta marcada. Na última, no ${event2.title}, ${this.result(bout2)}.`.replace(/^Ele/, name) : `Não achei a próxima luta de ${name}.` };
+          }
+          const { event, bout, i } = ahead;
+          const start = bout.part === "main" && event.main ? event.main : event.start;
+          const follow = this.fans.some((one) => plain(one) === plain(name)) ? null : [{ label: "Me avisa", wish: { type: "ufc", do: "fan", who: name, on: true } }];
+          return { say: `${name} luta contra ${bout.sides[1 - i].name} no ${event.title}. ${bout.part ? `O ${bout.part === "main" ? "card principal" : "card dessa luta"} começa` : "O evento começa"} ${whenIs(start, this.now())}.${bout.title ? " Vale o cinturão." : ""}`, ...follow && { buttons: follow } };
+        }
+        // ---------- os avisos ----------
+        async setAlerts(on) {
+          this.alerts = on;
+          this.save();
+          if (!on) return { say: `Não aviso mais dos eventos do UFC.${this.fans.length ? ` Das lutas de ${list(this.fans)} eu continuo avisando.` : ""}` };
+          await this.fresh().catch(() => {
+          });
+          const next = this.next();
+          return { say: `Combinado. Aviso antes de cada evento do UFC e conto o resultado da luta principal.${next ? ` O próximo é ${next.title}, ${whenIs(next.start, this.now())}.` : ""}` };
+        }
+        fan(who) {
+          const names = [...new Set(this.bouts(who).map(({ bout, i }) => bout.sides[i].name))];
+          if (names.length > 1) return { say: `Achei mais de um: ${list(names.slice(0, 4))}. Qual deles?` };
+          const name = names[0] ?? clean(named(who)).replace(new RegExp("(?<![\\p{L}])\\p{L}", "gu"), (c) => c.toUpperCase());
+          if (!this.fans.some((one) => plain(one) === plain(name))) this.fans = [...this.fans, name].slice(-20);
+          this.save();
+          return { say: names.length ? `Certo, aviso quando ${name} for lutar.` : `Ainda não há luta marcada com esse nome. Guardei ${name} e aviso se aparecer.` };
+        }
+        unfan(who) {
+          const words = named(who).split(" ");
+          const gone = this.fans.filter((name) => words.every((word) => plain(name).split(" ").includes(word)));
+          if (!gone.length) return { say: "Eu não estava seguindo esse lutador." };
+          this.fans = this.fans.filter((name) => !gone.includes(name));
+          this.save();
+          return { say: `Não aviso mais das lutas de ${list(gone)}.` };
+        }
+        once(key, notice) {
+          if (this.told.has(key)) return;
+          this.told.add(key);
+          this.save();
+          this.tell(notice);
+        }
+        async tick() {
+          if (!this.watching) return;
+          const now = this.now();
+          const running = this.events.some((event) => !event.over && !event.off && event.start < now && now < event.end + 4 * HOUR);
+          if (now - (this.tried ?? 0) >= (running ? TONIGHT : this.at ? REFRESH : 10 * MINUTE)) await this.load().catch(() => {
+          });
+          const liked = ({ name }) => this.fans.some((fan) => plain(fan).split(" ").every((word) => plain(name).split(" ").includes(word)));
+          for (const event of this.events) {
+            if (event.off) continue;
+            const main = event.main ?? event.start;
+            const top = event.bouts.find((bout) => bout.main) ?? event.bouts[0];
+            const mine = event.bouts.filter((bout) => bout.sides.some(liked));
+            if (this.alerts && main > now && main - now <= SOON) this.once(`${event.id} main`, { title: event.main ? "O card principal do UFC já vai começar" : "O UFC já vai começar", text: `${event.title}, às ${clock(main)}` });
+            for (const bout of mine) {
+              const start = bout.part === "main" ? main : event.start;
+              if (!bout.over && start > now && start - now <= 12 * HOUR) this.once(`${event.id} ${versus(bout)}`, { title: `${bout.sides.find(liked).name} luta ${whenIs(start, now, true)}`, text: `${versus(bout)}, no card que começa às ${clock(start)}` });
+            }
+            if (now < event.start || now - event.end > AFTER) continue;
+            for (const bout of /* @__PURE__ */ new Set([...mine, ...this.alerts && top ? [top] : []])) if (bout.over) this.once(`${event.id} ${versus(bout)} fim`, { title: "Resultado do UFC", text: `${this.result(bout)}.` });
+          }
+        }
+        /** Os de hoje, para o bom dia. Só para quem pediu avisos. */
+        today() {
+          const now = this.now();
+          return this.alerts ? this.events.filter((event) => !event.over && !event.off && midnight(event.start) === midnight(now) && event.start > now).map((event) => `${event.title} às ${clock(event.start)}`) : [];
+        }
+      };
+      module.exports = { Ufc, eventsOf, entriesOf };
+    }
+  });
+
+  // ../src/main/freebies.js
+  var require_freebies = __commonJS({
+    "../src/main/freebies.js"(exports, module) {
+      "use strict";
+      var FILE = "gratis.json";
+      var LINK = "https://www.gamerpower.com/api/giveaways?type=game&platform=pc";
+      var PAGE = /^https:\/\/www\.gamerpower\.com\/[a-z0-9/_-]+$/i;
+      var HOUR = 36e5;
+      var FRESH = 30 * 6e4;
+      var EVERY = 8 * HOUR;
+      var AGAIN = HOUR;
+      var WORTH = 9.99;
+      var SHOWN = 6;
+      var STORES = [[/epic/i, "Epic Games"], [/steam/i, "Steam"], [/gog/i, "GOG"], [/ubisoft/i, "Ubisoft"], [/origin|\bea\b/i, "EA"], [/battle/i, "Battle.net"], [/itch/i, "itch.io"]];
+      var BIG = /* @__PURE__ */ new Set(["Epic Games", "Steam", "GOG", "Ubisoft", "EA", "Battle.net"]);
+      var clean = (text) => String(text ?? "").replace(/[\u0000-\u001f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, " ").replace(/\s+/g, " ").trim();
+      var money = (n) => `US$ ${n.toFixed(2).replace(".", ",")}`;
+      function gameOf(raw) {
+        const said = clean(raw?.title);
+        const name = said.replace(/\s*(?:\((?:[^()]*)\))?\s*(?:steam\s+)?(?:key\s+)?giveaway\s*$/i, "").slice(0, 80).trim();
+        const id = Number(raw?.id);
+        const url = PAGE.test(raw?.open_giveaway_url ?? "") ? raw.open_giveaway_url : PAGE.test(raw?.gamerpower_url ?? "") ? raw.gamerpower_url : null;
+        if (!Number.isInteger(id) || !name || !url || raw.type !== "Game" || raw.status !== "Active") return null;
+        const m = String(raw.end_date ?? "").match(/^(\d{4})-(\d\d)-(\d\d)/);
+        const store = STORES.find(([shape]) => shape.test(raw.platforms))?.[1] ?? null;
+        return { id, name, url, store, worth: Number(String(raw.worth ?? "").replace(/[^\d.]/g, "")) || 0, key: /\bkey\b/i.test(said), end: m ? new Date(m[1], m[2] - 1, m[3], 23, 59).getTime() : null };
+      }
+      var Freebies = class {
+        /** @param tell ({ title, text }, jogo) o aviso   @param open (endereço) no navegador */
+        constructor({ store, fetch, tell = () => {
+        }, open = () => {
+        }, now = Date.now }) {
+          Object.assign(this, { store, fetch, tell, open, now });
+          this.games = [];
+          this.at = 0;
+          this.tried = 0;
+          const saved = store.read(FILE, null) ?? {};
+          this.on = saved.on === true;
+          this.told = new Set(Array.isArray(saved.told) ? saved.told.slice(-200) : []);
+        }
+        start() {
+          this.beat = setInterval(() => this.tick().catch(() => {
+          }), 5 * 6e4);
+          this.beat.unref?.();
+        }
+        stop() {
+          clearInterval(this.beat);
+        }
+        save() {
+          this.store.write(FILE, { on: this.on, told: [...this.told].slice(-200) });
+        }
+        async load() {
+          this.tried = this.now();
+          const reply = await this.fetch(LINK, { signal: AbortSignal.timeout(2e4) }).catch(() => null);
+          const data = reply?.ok ? await reply.json().catch(() => null) : null;
+          if (!Array.isArray(data) && data?.status !== 0) throw new Error("Não consegui ver os jogos grátis agora. Tente daqui a pouco.");
+          this.games = (Array.isArray(data) ? data : []).slice(0, 200).map(gameOf).filter(Boolean);
+          this.at = this.now();
+        }
+        /** Os que ainda valem: primeiro os das lojas grandes, do mais caro ao mais barato. */
+        live() {
+          const now = this.now();
+          const place = (game) => game.store && BIG.has(game.store) && !game.key ? 0 : 1;
+          return this.games.filter(({ end }) => !end || end > now).sort((a, b) => place(a) - place(b) || b.worth - a.worth);
+        }
+        worthy() {
+          return this.live().filter((game) => game.store && BIG.has(game.store) && !game.key && game.worth >= WORTH);
+        }
+        until({ end }) {
+          if (!end) return "";
+          const day = new Date(end).toDateString();
+          const now = new Date(this.now());
+          if (day === now.toDateString()) return "só até hoje";
+          now.setDate(now.getDate() + 1);
+          return day === now.toDateString() ? "até amanhã" : `até ${new Date(end).toLocaleDateString("pt-BR", { day: "numeric", month: "long" })}`;
+        }
+        about(game) {
+          return [game.store ?? "Outra loja", game.worth ? `custa ${money(game.worth)}` : "", this.until(game)].filter(Boolean).join(", ");
+        }
+        /** wish: { do: 'list' | 'alerts' | 'open', on, url } */
+        async plan(wish) {
+          if (wish.do === "open") return PAGE.test(wish.url ?? "") ? (this.open(wish.url), { say: "Abri a página. Resgate com a sua conta da loja.", quiet: true }) : { say: "Não achei a página dele." };
+          if (wish.do === "alerts" && !wish.on) {
+            this.on = false;
+            this.save();
+            return { say: "Certo, não aviso mais de jogo grátis." };
+          }
+          if (wish.do === "alerts") this.on = true;
+          if (wish.do === "alerts") this.save();
+          if (this.now() - this.at > FRESH) await this.load().catch((err) => {
+            if (!this.at && wish.do === "list") throw err;
+          });
+          const games = wish.do === "alerts" ? this.worthy() : this.live();
+          if (wish.do === "alerts") {
+            for (const { id } of games) this.told.add(id);
+            this.save();
+          }
+          const rows = games.slice(0, SHOWN).map((game) => ({ kind: "pad", stem: game.name, end: "", where: this.about(game), wish: { type: "freebies", do: "open", url: game.url } }));
+          const promise = "Combinado. Aviso quando a Epic, a Steam ou outra loja grande der um jogo pago.";
+          if (wish.do === "alerts") return { say: rows.length ? `${promise} Agora tem:` : promise, ...rows.length && { rows } };
+          if (!rows.length) return { say: "Não achei nenhum jogo pago de graça agora." };
+          return { say: "De graça agora, pela lista do GamerPower:", rows, ...!this.on && { buttons: [{ label: "Me avisa dos próximos", wish: { type: "freebies", do: "alerts", on: true } }] } };
+        }
+        async tick() {
+          if (!this.on || this.now() - this.tried < (this.at && this.at >= this.tried ? EVERY : AGAIN)) return;
+          await this.load().catch(() => {
+          });
+          const fresh = this.worthy().filter(({ id }) => !this.told.has(id));
+          if (!fresh.length) return;
+          for (const { id } of fresh) this.told.add(id);
+          this.save();
+          const [game] = fresh;
+          if (fresh.length === 1) this.tell({ title: `${game.name} está de graça`, text: `${this.about(game).replace(/custa/, "custava")}.` }, game);
+          else this.tell({ title: `${fresh.length} jogos pagos estão de graça`, text: fresh.slice(0, 3).map(({ name, store }) => `${name}, na ${store}`).join("\n") }, null);
+        }
+      };
+      module.exports = { Freebies, gameOf };
+    }
+  });
+
+  // cerebro/rua.js
+  var require_rua = __commonJS({
+    "cerebro/rua.js"(exports, module) {
+      "use strict";
+      var { Shows } = require_shows();
+      var { Ufc } = require_ufc();
+      var { Freebies } = require_freebies();
+      var { Quotes } = require_quotes();
+      var { understand } = require_requests();
+      var { understandClose } = require_closewords();
+      var { plain } = require_parser();
+      var OUT = /^(?:shows|ufc|freebies|quote|whatsnew|football|cs-team|night)$/;
+      var MINE = { shows: /^(?:follow|unfollow|list|week)$/, ufc: /^(?:alerts|fans?)$/, freebies: /^alerts$/, quote: /^(?:show|hide)$/ };
+      var WEAK = /^(?:app-missing|find-file)$/;
+      function outing(text, context, here) {
+        if (here && !here.live && !WEAK.test(here.type)) return null;
+        const wish = understand(text, { ...context, tools: true });
+        if (!wish || !OUT.test(wish.type) || wish.type === "night" && !["at", "cancel"].includes(wish.do)) return null;
+        return wish;
+      }
+      var maybeClose = (text) => Boolean(understandClose(plain(text).replace(/[^a-z0-9 .+-]+/g, " ").replace(/[. ]+$/, "").replace(/\s+/g, " ").trim()));
+      function outside({ world, open, there, news }) {
+        const parts = { store: { read: () => null, write: () => {
+        }, get: () => null, set: () => {
+        } }, fetch: (...args) => globalThis.fetch(...args), open };
+        const own = { shows: new Shows(parts), ufc: new Ufc(parts), freebies: new Freebies(parts), quote: new Quotes({ ...parts, world }) };
+        const isMine = ({ type, do: what }) => MINE[type]?.test(what);
+        const asked = (wish, name) => wish.type === "shows" && wish.do === "follow" ? name && `acompanha a série ${name}` : wish.type === "freebies" ? "me avisa quando tiver jogo grátis" : null;
+        const ready = (done) => {
+          if (!done) return done;
+          const name = /^(.+?)(?:: (?:episódio|e)| ainda não tem data| já terminou)/.exec(done.say ?? "")?.[1];
+          const buttons = done.buttons?.flatMap((one) => {
+            if (!one.wish || !isMine(one.wish)) return [one];
+            const phrase = asked(one.wish, name);
+            return phrase ? [{ ...one, wish: { type: one.wish.type, do: one.wish.do, phrase } }] : [];
+          });
+          return { ...done, ...buttons && { buttons } };
+        };
+        const plan = async (wish) => {
+          if (wish.phrase) return there(wish.phrase);
+          if (isMine(wish)) {
+            if (!wish.loose) return there();
+            return there().catch(() => null);
+          }
+          if (wish.type === "shows" && wish.do === "new") return there().catch(async () => ready(await own.shows.plan(wish)));
+          return ready(await own[wish.type].plan(wish));
+        };
+        return {
+          shows: plan,
+          ufc: plan,
+          freebies: plan,
+          quote: plan,
+          whatsnew: ({ mine }) => mine ? there() : there().catch(() => news())
+        };
+      }
+      module.exports = { outing, outside, maybeClose };
+    }
+  });
+
+  // ../src/main/rowtext.js
+  var require_rowtext = __commonJS({
+    "../src/main/rowtext.js"(exports, module) {
+      "use strict";
+      var TOLD = /* @__PURE__ */ new Set(["show", "ring", "pad", "ball", "aim"]);
+      var named = ({ kind, label, stem = "", end = "", where = "" }) => [label ?? `${stem}${end}`, TOLD.has(kind) && where].filter(Boolean).join(": ");
+      function forSmall({ say = "", rows = [], buttons = [] }) {
+        const told = rows.filter(({ id }) => !id).slice(0, 5).map((row) => named(row)).filter(Boolean);
+        return {
+          say: [say, ...told].filter(Boolean).join("\n"),
+          buttons: [...rows.map((row) => ({ id: row.id, label: named(row), strong: row.strong })), ...buttons.map((one) => ({ id: one.id, label: one.label ?? named(one), strong: one.strong }))].filter(({ id }) => id).map((one) => ({ ...one, strong: Boolean(one.strong) }))
+        };
+      }
+      module.exports = { forSmall };
+    }
+  });
+
   // cerebro/index.js
   var require_index = __commonJS({
     "cerebro/index.js"(exports, module) {
@@ -16674,15 +18494,18 @@ ${known}` : SYSTEM;
       var { sky } = require_ceu();
       var { offerReceipt, wantsReceipt } = require_nota();
       var { Computer, NAME, whatToSend } = require_computador();
+      var { outing, outside, maybeClose } = require_rua();
+      var { understand } = require_requests();
+      var { forSmall } = require_rowtext();
       var CREATURES = require_table();
       var { COLORS } = require_colors();
-      var HERE = /^(?:time|date|timer(?:-list|-cancel)?|note-(?:add|list|remove)|weather(?:-city)?|calc|chance|creature(?:-list)?|color(?:-list)?|chat|help|wake|cancel|ask|open-site|web-search|rate|news|week|owe|play|scam(?:-(?:ask|help|open))?|money-(?!open)[a-z-]+|memory-[a-z]+)$/;
+      var HERE = /^(?:time|date|timer(?:-list|-cancel)?|note-(?:add|list|remove)|weather(?:-city)?|calc|chance|creature(?:-list)?|color(?:-list)?|chat|help|wake|cancel|ask|open-site|web-search|rate|news|quote|shows|ufc|freebies|whatsnew|week|owe|play|scam(?:-(?:ask|help|open))?|money-(?!open)[a-z-]+|memory-[a-z]+)$/;
       var ONLY_PC = "Isso eu ainda só faço no computador.";
       var INSTEAD = {
         "app-missing": ({ name }) => `Ainda não sei abrir ${name || "esse aplicativo"} no iPhone.`,
         roam: () => "No iPhone eu moro na ilha, e a Apple não me deixa passear.",
         come: () => "Estou aqui na ilha.",
-        help: () => "Faço timer e lembrete, anoto gastos e quem te deve, faço o resumo da semana, notas e compras, digo a previsão do tempo, o dólar e as notícias, confiro se uma mensagem é golpe, faço contas, lembro do que você me conta e converso. Com o computador ligado, também acendo e apago as luzes, acordo o PC que está dormindo e guardo aniversários. Viro bicho e mudo de cor."
+        help: () => "Faço timer e lembrete, anoto gastos e quem te deve, faço o resumo da semana, notas e compras, digo a previsão do tempo, o dólar, o bitcoin e as notícias, conto quando sai episódio novo de uma série, quando é o próximo UFC e que jogo está de graça, confiro se uma mensagem é golpe, faço contas, lembro do que você me conta e converso. Com o computador ligado, também acendo e apago as luzes, acordo o PC que está dormindo, fecho programas, desligo com hora marcada, guardo aniversários, acompanho as suas séries e digo do jogo do seu time. Viro bicho e mudo de cor."
       };
       var SETUP = "Funciona com o PC dormindo, não desligado. No Otto do PC, diga: prepara o pc para acordar pelo iPhone. Depois ponha ele para dormir e me peça aqui: acorda o pc.";
       var SCAM = "https://oveelhafps-bit.github.io/e-golpe/";
@@ -16759,6 +18582,12 @@ ${known}` : SYSTEM;
         Object.assign(skills.does, { scam, "scam-ask": scam });
         for (const [type, end, say] of [["scam-help", "#cai", "Abri o É golpe? para ajudar. Conte lá o que aconteceu."], ["scam-open", "", "Abrindo o É golpe?."]]) skills.does[type] = async () => (casa.abre(SCAM + end, ""), { say });
         skills.does.lamp = () => ({ say: 'Quem fala com as luzes é o Otto do computador. Ligue os dois nos ajustes dele, em "Otto do iPhone".' });
+        const there = async (phrase = said) => {
+          const got = await computer.wish(phrase);
+          if (got.ok) return got;
+          throw new Error(got.code === "unknown" ? ONLY_PC : got.message);
+        };
+        Object.assign(skills.does, outside({ world: skills.world, open: (url) => casa.abre(url, ""), there, news: () => run({ type: "news" }) }));
         skills.does.help = () => ({ say: INSTEAD.help() });
         skills.does.chat = (wish) => wish.topic === "privacy" ? { say: PRIVACY } : chat(wish);
         const run = skills.run.bind(skills);
@@ -16782,8 +18611,9 @@ ${known}` : SYSTEM;
           if (computer.linked && said && !app && (missing || !(Object.hasOwn(skills.does, wish.type) && HERE.test(wish.type)) && !INSTEAD[wish.type])) {
             const got = await computer.wish(said);
             if (got.ok) return got;
-            if (!missing) throw new Error(got.code === "unknown" ? ONLY_PC : got.message);
+            if (!missing && !wish.search) throw new Error(got.code === "unknown" ? ONLY_PC : got.message);
           }
+          if (wish.search && !HERE.test(wish.type)) return run(wish.search, options);
           if (lost && !app) wish = { type: "app-missing", name: wish.ask?.said };
           if (app) {
             casa.abre(app.url, wish.url ?? "");
@@ -16793,6 +18623,9 @@ ${known}` : SYSTEM;
         };
         assistant.connect(skills);
         const brain = new Brain({ skills, assistant, apps });
+        let out = false;
+        const around = brain.context.bind(brain);
+        brain.context = () => ({ ...around(), ...out && { tools: true } });
         const state = () => ({
           timers: timers.all(),
           notes: notes.list(),
@@ -16810,7 +18643,7 @@ ${known}` : SYSTEM;
         }
         const clean = ({ ok, say = "", title = "", text = "", message, code, buttons = [], rows = [], island, by, whole, check, camera, pick }, before) => ({
           ok,
-          say: ok ? say || title : message ?? "Algo deu errado.",
+          say: ok ? forSmall({ say: say || title, rows }).say : message ?? "Algo deu errado.",
           title,
           text,
           code: code ?? null,
@@ -16820,7 +18653,7 @@ ${known}` : SYSTEM;
           check: check ?? null,
           camera: Boolean(camera),
           pick: pick ?? null,
-          buttons: [...rows, ...buttons].filter(({ id }) => id).map(({ id, label, stem = "", end = "", strong = false }) => ({ id, label: label ?? `${stem}${end}`, strong })),
+          buttons: forSmall({ rows, buttons }).buttons,
           // O que entrou de dinheiro agora: é o cartão com Desfazer.
           spent: wallet.last !== before && (wallet.last?.did ?? null) !== null
         });
@@ -16830,12 +18663,19 @@ ${known}` : SYSTEM;
           if (pick) return computer.linked ? { ok: true, say: pick === "photo" ? "Escolha as fotos." : "Escolha o arquivo.", pick } : computer.wish(text);
           const theirs = await computer.take(text, brain.context(), Boolean(brain.asked(spoken)));
           if (theirs) return theirs;
+          const here = understand(text, brain.context());
+          if (!here && computer.linked && maybeClose(text)) {
+            const got = await computer.wish(text);
+            if (got.code !== "unknown") return got;
+          }
           said = text;
+          out = Boolean(outing(text, brain.context(), here));
           try {
             return await brain.ask(text, () => {
             }, { spoken });
           } finally {
             said = "";
+            out = false;
           }
         };
         const answer = async (work) => {

@@ -99,7 +99,7 @@ struct Tela: View {
 private struct Ilha: View {
     let otto: Otto
     let chosen: (String) -> Void
-    private static let ideas = ["Timer de 10 minutos", "Gastei 20 reais no almoço", "Fotografa a nota", "Vai chover hoje?"]
+    private static let ideas = ["Timer de 10 minutos", "Gastei 20 reais no almoço", "Vai chover hoje?", "Quando é o próximo UFC?", "Jogo grátis da semana", "Fotografa a nota"]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
